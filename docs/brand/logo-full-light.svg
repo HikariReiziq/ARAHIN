@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 370 96" role="img" aria-label="ARAHIN">
+  <g fill="#185640">
+    <path d="M14 78 45 17 61 18 42 56 32 58 24 75Z"/>
+    <path d="M51 48 61 28 82 78 65 71 58 55 42 66Z"/>
+    </g>
+  <g transform="translate(94 24)" fill="#185640" fill-rule="evenodd">
+    <path transform="translate(0)" d="M0 48 18 0H30L48 48H37L33 37H15L11 48ZM18 28H30L24 11Z"/>
+    <path transform="translate(51)" d="M0 48V0H22Q40 0 40 16Q40 26 31 31L43 48H30L20 33H11V48ZM11 9V24H21Q29 24 29 16.5Q29 9 21 9Z"/>
+    <path transform="translate(98)" d="M0 48 18 0H30L48 48H37L33 37H15L11 48ZM18 28H30L24 11Z"/>
+    <path transform="translate(150)" d="M0 0H11V19H30V0H41V48H30V29H11V48H0Z"/>
+    <path transform="translate(200)" d="M0 3 11 0V45L0 48Z"/>
+    <path transform="translate(220)" d="M0 48V0H10L31 30V0H42V48H32L11 18V48Z"/>
+  </g>
+</svg>

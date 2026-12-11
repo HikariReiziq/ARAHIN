@@ -1,0 +1,6 @@
+<resources>
+    <style name="LaunchTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowSplashScreenBackground">@color/arahin_paper</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/arahin_splash</item>
+    </style>
+</resources>

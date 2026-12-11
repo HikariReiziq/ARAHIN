@@ -1,0 +1,10 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="ARAHIN Android" type="ShConfigurationType">
+    <option name="SCRIPT_TEXT" value="flutter_sdk=$(sed -n 's/^flutter\.sdk=//p' android/local.properties 2&gt;/dev/null)&#10;if [ -x &quot;$flutter_sdk/bin/flutter&quot; ]; then&#10;  exec &quot;$flutter_sdk/bin/flutter&quot; run --dart-define-from-file=.env&#10;fi&#10;exec flutter run --dart-define-from-file=.env" />
+    <option name="SCRIPT_WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+    <option name="INTERPRETER_PATH" value="/bin/sh" />
+    <option name="EXECUTE_IN_TERMINAL" value="true" />
+    <option name="EXECUTE_SCRIPT_FILE" value="false" />
+    <method v="2" />
+  </configuration>
+</component>

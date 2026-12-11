@@ -1,0 +1,480 @@
+{
+ "version": 1,
+ "building": {
+  "name": "Tower 2 ITS",
+  "origin": {
+   "lat": -7.2852404,
+   "lon": 112.7951178,
+   "note": "X=0,Y=0 depan Tangga 2 (diselaraskan ke OSM way/1392707940)"
+  },
+  "axis": {
+   "x_bearing_deg": 91.35,
+   "y_bearing_deg": 1.35
+  },
+  "corridor": {
+   "x_min": 0.0,
+   "x_max": 49.6,
+   "y_min": -2.8,
+   "y_max": 2.8
+  },
+  "room_depth_m": 8.8,
+  "tile_m": 0.8
+ },
+ "barometer": {
+  "floor_height_m": 7.6,
+  "delta_hpa_7_to_9": -0.9,
+  "survey": {
+   "time": "2026-12-08T13:00",
+   "L7_hpa": 1004.2,
+   "L9_hpa": 1003.3,
+   "note": "hanya dokumentasi; aplikasi memakai selisih relatif"
+  }
+ },
+ "floors": [
+  7,
+  9
+ ],
+ "nodes": [
+  {
+   "id": "L7_C_LIFT2",
+   "type": "corridor",
+   "floor": 7,
+   "x": 5.6,
+   "y": 0.0
+  },
+  {
+   "id": "L7_C_14",
+   "type": "corridor",
+   "floor": 7,
+   "x": 11.2,
+   "y": 0.0
+  },
+  {
+   "id": "L7_C_15",
+   "type": "corridor",
+   "floor": 7,
+   "x": 12.0,
+   "y": 0.0
+  },
+  {
+   "id": "L7_C_51",
+   "type": "corridor",
+   "floor": 7,
+   "x": 40.8,
+   "y": 0.0
+  },
+  {
+   "id": "L7_C_55",
+   "type": "corridor",
+   "floor": 7,
+   "x": 44.0,
+   "y": 0.0
+  },
+  {
+   "id": "L7_TANGGA2",
+   "name": "Tangga Darurat 2",
+   "type": "stairs",
+   "floor": 7,
+   "x": 0.0,
+   "y": 0.0,
+   "aliases": [
+    "tangga darurat 2",
+    "tangga",
+    "tangga darurat"
+   ]
+  },
+  {
+   "id": "L7_TANGGA1",
+   "name": "Tangga Darurat 1",
+   "type": "stairs",
+   "floor": 7,
+   "x": 49.6,
+   "y": 0.0,
+   "aliases": [
+    "tangga darurat 1",
+    "tangga",
+    "tangga darurat"
+   ]
+  },
+  {
+   "id": "L7_LIFT2",
+   "name": "Lift 2",
+   "type": "lift",
+   "floor": 7,
+   "x": 5.6,
+   "y": 2.8,
+   "aliases": [
+    "lift 2",
+    "lift",
+    "elevator"
+   ]
+  },
+  {
+   "id": "L7_701",
+   "name": "Kelas 701",
+   "type": "class",
+   "floor": 7,
+   "x": 11.2,
+   "y": -2.8,
+   "aliases": [
+    "kelas 701",
+    "kelas",
+    "ruang kelas"
+   ],
+   "ocr": "701"
+  },
+  {
+   "id": "L7_704",
+   "name": "Kelas 704",
+   "type": "class",
+   "floor": 7,
+   "x": 11.2,
+   "y": 2.8,
+   "aliases": [
+    "kelas 704",
+    "kelas",
+    "ruang kelas"
+   ],
+   "ocr": "704"
+  },
+  {
+   "id": "L7_702",
+   "name": "Kelas 702",
+   "type": "class",
+   "floor": 7,
+   "x": 12.0,
+   "y": -2.8,
+   "aliases": [
+    "kelas 702",
+    "kelas",
+    "ruang kelas"
+   ],
+   "ocr": "702"
+  },
+  {
+   "id": "L7_703",
+   "name": "Kelas 703",
+   "type": "class",
+   "floor": 7,
+   "x": 40.8,
+   "y": -2.8,
+   "aliases": [
+    "kelas 703",
+    "kelas",
+    "ruang kelas"
+   ],
+   "ocr": "703"
+  },
+  {
+   "id": "L7_705",
+   "name": "Kelas 705",
+   "type": "class",
+   "floor": 7,
+   "x": 40.8,
+   "y": 2.8,
+   "aliases": [
+    "kelas 705",
+    "kelas",
+    "ruang kelas"
+   ],
+   "ocr": "705"
+  },
+  {
+   "id": "L7_LIFT1",
+   "name": "Lift 1",
+   "type": "lift",
+   "floor": 7,
+   "x": 44.0,
+   "y": -2.8,
+   "aliases": [
+    "lift 1",
+    "lift",
+    "elevator"
+   ]
+  },
+  {
+   "id": "L7_WC",
+   "name": "Toilet Lt. 7",
+   "type": "toilet",
+   "floor": 7,
+   "x": 44.0,
+   "y": 2.8,
+   "aliases": [
+    "toilet lt. 7",
+    "toilet",
+    "wc",
+    "kamar mandi"
+   ],
+   "ocr": "TOILET"
+  },
+  {
+   "id": "L9_C_LIFT2",
+   "type": "corridor",
+   "floor": 9,
+   "x": 5.6,
+   "y": 0.0
+  },
+  {
+   "id": "L9_C_38",
+   "type": "corridor",
+   "floor": 9,
+   "x": 30.4,
+   "y": 0.0
+  },
+  {
+   "id": "L9_C_51",
+   "type": "corridor",
+   "floor": 9,
+   "x": 40.8,
+   "y": 0.0
+  },
+  {
+   "id": "L9_C_55",
+   "type": "corridor",
+   "floor": 9,
+   "x": 44.0,
+   "y": 0.0
+  },
+  {
+   "id": "L9_TANGGA2",
+   "name": "Tangga Darurat 2",
+   "type": "stairs",
+   "floor": 9,
+   "x": 0.0,
+   "y": 0.0,
+   "aliases": [
+    "tangga darurat 2",
+    "tangga",
+    "tangga darurat"
+   ]
+  },
+  {
+   "id": "L9_TANGGA1",
+   "name": "Tangga Darurat 1",
+   "type": "stairs",
+   "floor": 9,
+   "x": 49.6,
+   "y": 0.0,
+   "aliases": [
+    "tangga darurat 1",
+    "tangga",
+    "tangga darurat"
+   ]
+  },
+  {
+   "id": "L9_LIFT2",
+   "name": "Lift 2",
+   "type": "lift",
+   "floor": 9,
+   "x": 5.6,
+   "y": 2.8,
+   "aliases": [
+    "lift 2",
+    "lift",
+    "elevator"
+   ]
+  },
+  {
+   "id": "L9_902",
+   "name": "Lab 902",
+   "type": "lab",
+   "floor": 9,
+   "x": 30.4,
+   "y": -2.8,
+   "aliases": [
+    "lab 902",
+    "lab",
+    "laboratorium"
+   ],
+   "ocr": "902"
+  },
+  {
+   "id": "L9_904",
+   "name": "Lab 904",
+   "type": "lab",
+   "floor": 9,
+   "x": 40.8,
+   "y": 2.8,
+   "aliases": [
+    "lab 904",
+    "lab",
+    "laboratorium"
+   ],
+   "ocr": "904"
+  },
+  {
+   "id": "L9_LIFT1",
+   "name": "Lift 1",
+   "type": "lift",
+   "floor": 9,
+   "x": 44.0,
+   "y": -2.8,
+   "aliases": [
+    "lift 1",
+    "lift",
+    "elevator"
+   ]
+  },
+  {
+   "id": "L9_WC",
+   "name": "Toilet Lt. 9",
+   "type": "toilet",
+   "floor": 9,
+   "x": 44.0,
+   "y": 2.8,
+   "aliases": [
+    "toilet lt. 9",
+    "toilet",
+    "wc",
+    "kamar mandi"
+   ],
+   "ocr": "TOILET"
+  }
+ ],
+ "edges": [
+  {
+   "from": "L7_LIFT2",
+   "to": "L7_C_LIFT2",
+   "kind": "walk"
+  },
+  {
+   "from": "L7_701",
+   "to": "L7_C_14",
+   "kind": "walk"
+  },
+  {
+   "from": "L7_704",
+   "to": "L7_C_14",
+   "kind": "walk"
+  },
+  {
+   "from": "L7_702",
+   "to": "L7_C_15",
+   "kind": "walk"
+  },
+  {
+   "from": "L7_703",
+   "to": "L7_C_51",
+   "kind": "walk"
+  },
+  {
+   "from": "L7_705",
+   "to": "L7_C_51",
+   "kind": "walk"
+  },
+  {
+   "from": "L7_LIFT1",
+   "to": "L7_C_55",
+   "kind": "walk"
+  },
+  {
+   "from": "L7_WC",
+   "to": "L7_C_55",
+   "kind": "walk"
+  },
+  {
+   "from": "L7_TANGGA2",
+   "to": "L7_C_LIFT2",
+   "kind": "walk"
+  },
+  {
+   "from": "L7_C_LIFT2",
+   "to": "L7_C_14",
+   "kind": "walk"
+  },
+  {
+   "from": "L7_C_14",
+   "to": "L7_C_15",
+   "kind": "walk"
+  },
+  {
+   "from": "L7_C_15",
+   "to": "L7_C_51",
+   "kind": "walk"
+  },
+  {
+   "from": "L7_C_51",
+   "to": "L7_C_55",
+   "kind": "walk"
+  },
+  {
+   "from": "L7_C_55",
+   "to": "L7_TANGGA1",
+   "kind": "walk"
+  },
+  {
+   "from": "L9_LIFT2",
+   "to": "L9_C_LIFT2",
+   "kind": "walk"
+  },
+  {
+   "from": "L9_902",
+   "to": "L9_C_38",
+   "kind": "walk"
+  },
+  {
+   "from": "L9_904",
+   "to": "L9_C_51",
+   "kind": "walk"
+  },
+  {
+   "from": "L9_LIFT1",
+   "to": "L9_C_55",
+   "kind": "walk"
+  },
+  {
+   "from": "L9_WC",
+   "to": "L9_C_55",
+   "kind": "walk"
+  },
+  {
+   "from": "L9_TANGGA2",
+   "to": "L9_C_LIFT2",
+   "kind": "walk"
+  },
+  {
+   "from": "L9_C_LIFT2",
+   "to": "L9_C_38",
+   "kind": "walk"
+  },
+  {
+   "from": "L9_C_38",
+   "to": "L9_C_51",
+   "kind": "walk"
+  },
+  {
+   "from": "L9_C_51",
+   "to": "L9_C_55",
+   "kind": "walk"
+  },
+  {
+   "from": "L9_C_55",
+   "to": "L9_TANGGA1",
+   "kind": "walk"
+  },
+  {
+   "from": "L7_LIFT1",
+   "to": "L9_LIFT1",
+   "kind": "lift",
+   "cost": 20.0
+  },
+  {
+   "from": "L7_LIFT2",
+   "to": "L9_LIFT2",
+   "kind": "lift",
+   "cost": 20.0
+  },
+  {
+   "from": "L7_TANGGA1",
+   "to": "L9_TANGGA1",
+   "kind": "stairs",
+   "cost": 35.0
+  },
+  {
+   "from": "L7_TANGGA2",
+   "to": "L9_TANGGA2",
+   "kind": "stairs",
+   "cost": 35.0
+  }
+ ]
+}

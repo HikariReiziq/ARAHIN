@@ -1,0 +1,210 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:latlong2/latlong.dart';
+
+typedef Json = Map<String, dynamic>;
+
+class CampusBuilding {
+  CampusBuilding({
+    required this.name,
+    required this.center,
+    required this.floors,
+  });
+  CampusBuilding.fromJson(Json data)
+    : name = data['name'] as String,
+      center = LatLng(data['latitude'], data['longitude']),
+      floors = [for (final item in data['floors']) CampusFloor.fromJson(item)] {
+    if (floors.isEmpty ||
+        floors.map((f) => f.number).toSet().length != floors.length) {
+      throw const FormatException('Nomor lantai tidak valid');
+    }
+  }
+
+  static Future<CampusBuilding> load() async => CampusBuilding.fromJson(
+    jsonDecode(await rootBundle.loadString('assets/arahin/tower2.json')),
+  );
+
+  final String name;
+  final LatLng center;
+  final List<CampusFloor> floors;
+}
+
+class CampusFloor {
+  CampusFloor.fromJson(Json data)
+    : number = data['number'],
+      image = data['image'],
+      width = (data['widthM'] as num).toDouble(),
+      length = (data['lengthM'] as num).toDouble(),
+      alignment = FloorAlignment.verified(data['alignment']),
+      places = [for (final item in data['places']) Place.fromJson(item)] {
+    if (width <= 0 ||
+        length <= 0 ||
+        places.any((p) => p.x < 0 || p.x > width || p.y < 0 || p.y > length) ||
+        places.map((p) => p.id).toSet().length != places.length) {
+      throw const FormatException('Geometri lantai tidak valid');
+    }
+  }
+  final int number;
+  final String image;
+  final double width, length;
+  final FloorAlignment? alignment;
+  final List<Place> places;
+}
+
+class FloorAlignment {
+  const FloorAlignment(
+    this.topLeft,
+    this.topRight,
+    this.bottomLeft, {
+    this.radiusM = defaultRadiusM,
+  });
+
+  static const double defaultRadiusM = 25.0;
+  static const double minRadiusM = 5.0;
+  static const double maxRadiusM = 300.0;
+
+  final LatLng topLeft, topRight, bottomLeft;
+  final double radiusM;
+
+  static FloorAlignment? verified(Json? data) {
+    if (data == null || data['verified'] != true) return null;
+    LatLng point(String name) {
+      final pair = data[name] as List;
+      return LatLng((pair[0] as num).toDouble(), (pair[1] as num).toDouble());
+    }
+
+    final rawRadius = data['radiusM'];
+    final radius = rawRadius is num && rawRadius.isFinite
+        ? rawRadius.toDouble().clamp(minRadiusM, maxRadiusM)
+        : defaultRadiusM;
+
+    return FloorAlignment(
+      point('topLeft'),
+      point('topRight'),
+      point('bottomLeft'),
+      radiusM: radius,
+    );
+  }
+
+  // Fractions along the image axes. Linear approximation for a single building.
+  LatLng at(double x, double y) => LatLng(
+    topLeft.latitude +
+        x * (topRight.latitude - topLeft.latitude) +
+        y * (bottomLeft.latitude - topLeft.latitude),
+    topLeft.longitude +
+        x * (topRight.longitude - topLeft.longitude) +
+        y * (bottomLeft.longitude - topLeft.longitude),
+  );
+  ({double x, double y})? fractions(double latitude, double longitude) {
+    final ax = topRight.longitude - topLeft.longitude,
+        ay = topRight.latitude - topLeft.latitude;
+    final bx = bottomLeft.longitude - topLeft.longitude,
+        by = bottomLeft.latitude - topLeft.latitude;
+    final det = ax * by - ay * bx;
+    if (det.abs() < 1e-12) return null;
+    final dx = longitude - topLeft.longitude, dy = latitude - topLeft.latitude;
+    final x = (dx * by - dy * bx) / det, y = (ax * dy - ay * dx) / det;
+    return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? (x: x, y: y) : null;
+  }
+
+  double get upBearing => const Distance().bearing(bottomLeft, topLeft);
+}
+
+/// Hysteresis gate controlling whether a building's indoor plan merges into the
+/// outdoor map. Outside [radiusM] only the building pin appears; once inside,
+/// an extra [hysteresisM] exit buffer prevents flicker from GPS jitter.
+class IndoorRadiusGate {
+  bool _inside = false;
+  bool get inside => _inside;
+
+  bool evaluate({
+    required double? distanceM,
+    required double radiusM,
+    double hysteresisM = 5.0,
+  }) {
+    if (distanceM == null || !distanceM.isFinite || distanceM < 0) {
+      _inside = false;
+      return false;
+    }
+    final clamped = radiusM.clamp(
+      FloorAlignment.minRadiusM,
+      FloorAlignment.maxRadiusM,
+    );
+    if (!_inside) {
+      if (distanceM <= clamped) _inside = true;
+    } else if (distanceM > clamped + hysteresisM) {
+      _inside = false;
+    }
+    return _inside;
+  }
+
+  void reset() => _inside = false;
+}
+
+class Place {
+  Place.fromJson(Json data)
+    : id = data['id'],
+      name = data['name'],
+      kind = data['kind'],
+      x = (data['xM'] as num).toDouble(),
+      y = (data['yM'] as num).toDouble();
+  final String id, name, kind;
+  final double x, y;
+}
+
+String cardinal(double degrees) => const [
+  'Utara',
+  'Timur laut',
+  'Timur',
+  'Tenggara',
+  'Selatan',
+  'Barat daya',
+  'Barat',
+  'Barat laut',
+][((degrees % 360) / 45).round() % 8];
+
+class VisitGate {
+  bool _opened = false;
+  int _count = 0;
+  DateTime? _previous;
+  void resetSequence() => _count = 0;
+  void markOpened() {
+    _opened = true;
+    resetSequence();
+  }
+
+  bool observe({
+    required DateTime now,
+    required DateTime stamp,
+    required double distance,
+    required double accuracy,
+    required bool precise,
+  }) {
+    final age = now.difference(stamp);
+    if (!precise ||
+        age.isNegative ||
+        age > const Duration(seconds: 10) ||
+        !distance.isFinite ||
+        !accuracy.isFinite ||
+        accuracy <= 0) {
+      resetSequence();
+      return false;
+    }
+    if (_previous != null) {
+      if (!stamp.isAfter(_previous!)) return false;
+      if (stamp.difference(_previous!) > const Duration(seconds: 10)) {
+        resetSequence();
+      }
+    }
+    _previous = stamp;
+    final qualifies = _opened
+        ? distance - accuracy > 45
+        : distance + accuracy <= 30;
+    _count = qualifies ? _count + 1 : 0;
+    if (_count < 2) return false;
+    _opened = !_opened;
+    resetSequence();
+    return _opened;
+  }
+}
