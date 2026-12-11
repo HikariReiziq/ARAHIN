@@ -212,6 +212,99 @@ class ArahinStatusPill extends StatelessWidget {
   );
 }
 
+/// Google Maps-inspired vertical stadium capsule floor switcher (GSM 2.0).
+/// Ordered top-to-bottom from highest floor to lowest floor with >= 48 dp touch
+/// targets and active Forest Green circle highlight.
+class ArahinFloorPillSwitcher extends StatelessWidget {
+  const ArahinFloorPillSwitcher({
+    super.key,
+    required this.floors,
+    required this.activeFloor,
+    required this.onSelected,
+  });
+
+  final List<int> floors;
+  final int activeFloor;
+  final ValueChanged<int> onSelected;
+
+  static String floorBadgeLabel(int number) {
+    if (number == 0) return 'G';
+    if (number < 0) return 'B${number.abs()}';
+    return '$number';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (floors.length <= 1) return const SizedBox.shrink();
+    final p = ArahinPalette.of(context);
+    final descending = [...floors]..sort((a, b) => b.compareTo(a));
+    return Semantics(
+      container: true,
+      label: 'Pemilih lantai gedung',
+      child: Material(
+        color: p.cardSurface.withValues(alpha: 0.96),
+        elevation: 3,
+        shadowColor: const Color(0x24000000),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(999),
+          side: BorderSide(color: p.border, width: 1.2),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 244, minWidth: 48),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final n in descending)
+                  Semantics(
+                    button: true,
+                    selected: n == activeFloor,
+                    label: 'Lantai $n',
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () => onSelected(n),
+                      child: SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: Center(
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            curve: Curves.easeOutCubic,
+                            width: 38,
+                            height: 38,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: n == activeFloor
+                                  ? p.forest
+                                  : Colors.transparent,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Text(
+                              floorBadgeLabel(n),
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: n == activeFloor
+                                    ? FontWeight.w800
+                                    : FontWeight.w600,
+                                color: n == activeFloor ? Colors.white : p.ink,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class ArahinSectionCard extends StatelessWidget {
   const ArahinSectionCard({
     super.key,

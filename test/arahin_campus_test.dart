@@ -304,24 +304,27 @@ void main() {
       final data =
           jsonDecode(await rootBundle.loadString('assets/arahin/tower2.json'))
               as Json;
-      final f = (data['floors'] as List).single as Json;
+      final floorsList = (data['floors'] as List).cast<Json>();
+      expect(floorsList.map((e) => e['number']), containsAll([7, 10]));
+      final f = floorsList.firstWhere((e) => e['number'] == 7);
       final bundledAlign = FloorAlignment.verified(f['alignment'] as Json?)!;
       expect(bundledAlign.radiusM, 45.0);
       expect(bundledAlign.upBearing, closeTo(91.35, 1.0));
       final loaded = CampusBuilding.fromJson(data);
-      final liftStat = loaded.floors.single.places.firstWhere(
+      final l7 = loaded.floors.firstWhere((e) => e.number == 7);
+      final liftStat = l7.places.firstWhere(
         (p) => p.id == 'lift-stat',
       );
-      final liftEl = loaded.floors.single.places.firstWhere(
+      final liftEl = l7.places.firstWhere(
         (p) => p.id == 'lift-el',
       );
       final statGeo = bundledAlign.at(
-        liftStat.x / loaded.floors.single.width,
-        liftStat.y / loaded.floors.single.length,
+        liftStat.x / l7.width,
+        liftStat.y / l7.length,
       );
       final elGeo = bundledAlign.at(
-        liftEl.x / loaded.floors.single.width,
-        liftEl.y / loaded.floors.single.length,
+        liftEl.x / l7.width,
+        liftEl.y / l7.length,
       );
       expect(statGeo.longitude, lessThan(elGeo.longitude));
       expect((f['places'] as List).length, 11);
@@ -359,9 +362,7 @@ void main() {
       await tester.tap(find.text('Saya di ruang ini'));
       await tester.pumpAndSettle();
       expect(find.text('Posisi pilihanmu · Kelas 704 (L7)'), findsOneWidget);
-      await tester.tap(find.text('Lantai 7'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Lantai 8').last);
+      await tester.tap(find.text('8'));
       await tester.pumpAndSettle();
       expect(find.text('Posisi pilihanmu · Kelas 704 (L7)'), findsOneWidget);
       await tester.tap(find.byTooltip('Daftar tempat'));

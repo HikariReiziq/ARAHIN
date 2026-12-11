@@ -7,24 +7,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:navbuilding/ai/gemini_key_storage.dart';
+import 'package:navbuilding/arahin/building_footprint.dart';
 import 'package:navbuilding/arahin/catalog.dart';
+import 'package:navbuilding/arahin/gemini_key_pool.dart';
 import 'package:navbuilding/arahin/plan_ai_standardizer.dart';
 import 'package:navbuilding/arahin/plan_editor.dart';
 import 'package:navbuilding/arahin/plan_geometry.dart';
 import 'package:navbuilding/arahin/plan_symbols.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-
-class _MemKeyStorage extends GeminiKeyStorage {
-  _MemKeyStorage(this.value);
-  String? value;
-  @override
-  Future<String?> readKey() async => value;
-  @override
-  Future<void> writeKey(String apiKey) async => value = apiKey;
-  @override
-  Future<void> deleteKey() async => value = null;
-}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -38,7 +29,7 @@ void main() {
     await temp.delete(recursive: true);
   });
 
-  test('Graphic library covers all 10 ProcessOn-inspired categories', () {
+  test('Graphic library covers all 10 categories and compiled external icon assets exist', () {
     expect(SymbolCategory.values.length, 10);
     for (final cat in SymbolCategory.values) {
       expect(
@@ -47,13 +38,22 @@ void main() {
         reason: 'Missing symbols in ${cat.label}',
       );
     }
+    final externalIcons = planSymbols.where((s) => s.iconAsset != null).toList();
+    expect(externalIcons.length, greaterThanOrEqualTo(35));
+    for (final s in externalIcons) {
+      expect(
+        File(s.iconAsset!).existsSync(),
+        isTrue,
+        reason: 'Missing external asset ${s.iconAsset}',
+      );
+    }
   });
 
   test(
     'PlanAiStandardizer normalizes Gemini JSON, snaps angles, clamps bounds, and infers room kinds',
     () async {
-      final standardizer = PlanAiStandardizer(
-        keyStorage: _MemKeyStorage('mock-key'),
+      final pool = GeminiKeyPoolRouter(
+        keys: const ['mock-key'],
         httpClient: MockClient((req) async {
           expect(req.headers['x-goog-api-key'], 'mock-key');
           return http.Response(
@@ -98,11 +98,12 @@ void main() {
           );
         }),
       );
+      final standardizer = PlanAiStandardizer(keyPool: pool);
 
       final result = await standardizer.standardize(
         imageBytes: Uint8List.fromList([1, 2, 3, 4]),
       );
-      expect(result.source, 'device_key');
+      expect(result.source, startsWith('pool_key_1'));
       expect(result.suggestedFloorName, 'Lantai 7 Tower 2');
       expect(result.elements.length, 3);
       expect(result.elements[0]['tool'], 'room_rect');
@@ -113,7 +114,9 @@ void main() {
       expect(result.elements[1]['angle'], 15.0);
       expect(result.elements[2]['roomKind'], 'toilet');
 
-      final missingKey = PlanAiStandardizer(keyStorage: _MemKeyStorage(null));
+      final missingKey = PlanAiStandardizer(
+        keyPool: GeminiKeyPoolRouter(keys: const []),
+      );
       await expectLater(
         () => missingKey.standardize(imageBytes: Uint8List.fromList([1, 2])),
         throwsA(isA<PlanAiException>()),
@@ -122,8 +125,9 @@ void main() {
   );
 
   testWidgets(
-    'Owner places a wall, renders a named PNG and publishes aligned geometry with radiusM',
+    'Owner places a wall, uses multi-select & template, renders named PNG, and publishes aligned geometry',
     (tester) async {
+      SharedPreferences.setMockInitialValues({});
       await tester.binding.setSurfaceSize(const Size(480, 1080));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final pin = BuildingPin.fromJson({
@@ -154,6 +158,9 @@ void main() {
           return true;
         },
       );
+      final mockFootprint = BuildingFootprintService(
+        httpClient: MockClient((_) async => http.Response('', 503)),
+      );
       await tester.pumpWidget(
         MaterialApp(
           home: Builder(
@@ -162,7 +169,11 @@ void main() {
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) => PlanEditor(client: client, pin: pin),
+                  builder: (_) => PlanEditor(
+                    client: client,
+                    pin: pin,
+                    footprintService: mockFootprint,
+                  ),
                 ),
               ),
             ),
@@ -171,21 +182,47 @@ void main() {
       );
       await tester.tap(find.text('Studio'));
       await tester.pumpAndSettle();
+
+      // Edit floor title via top bar info dialog
+      await tester.tap(find.textContaining('ketuk ubah info'));
+      await tester.pumpAndSettle();
       await tester.enterText(
-        find.widgetWithText(TextField, 'Nama berkas denah'),
+        find.widgetWithText(TextFormField, 'Nama berkas denah'),
         'Menara',
       );
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Nomor lantai'),
-        '1',
-      );
+      await tester.tap(find.text('Simpan'));
+      await tester.pumpAndSettle();
+
+      // Switch to Tambah mode and place a wall on canvas
+      await tester.tap(find.text('Tambah'));
+      await tester.pump();
       final canvas = find.byType(DragTarget<String>);
-      await tester.ensureVisible(canvas);
       await tester.tap(canvas);
       await tester.pump();
-      expect(find.byTooltip('Hapus elemen'), findsOneWidget);
-      await tester.ensureVisible(find.text('Render dan pratinjau'));
-      await tester.tap(find.text('Render dan pratinjau'));
+
+      // Contextual bar & wide resize handles appear for placed wall
+      expect(find.byTooltip('Hapus terpilih'), findsOneWidget);
+      expect(find.byTooltip('Tarik untuk perpanjang'), findsOneWidget);
+
+      // Duplicate then delete both via multi-select, then undo once
+      await tester.tap(find.byTooltip('Duplikat'));
+      await tester.pump();
+      await tester.tap(find.text('Edit (1)'));
+      await tester.pump();
+      await tester.tap(find.text('Pilih semua'));
+      await tester.pump();
+      expect(find.text('2 objek dipilih'), findsOneWidget);
+      await tester.tap(find.byTooltip('Hapus terpilih'));
+      await tester.pump();
+      expect(find.text('2 objek dipilih'), findsNothing);
+      await tester.tap(find.byTooltip('Urungkan'));
+      await tester.pump();
+      // Undo once more so 1 wall remains cleanly
+      await tester.tap(find.byTooltip('Urungkan'));
+      await tester.pump();
+
+      // Render preview and export named PNG
+      await tester.tap(find.text('Pratinjau'));
       for (
         int i = 0;
         i < 40 && find.text('Simpan berkas PNG').evaluate().isEmpty;
@@ -200,6 +237,7 @@ void main() {
       await tester.tap(find.text('Simpan berkas PNG'));
       await tester.pump();
       expect(exported!.take(4), [137, 80, 78, 71]);
+
       await tester.tap(find.text('Pasang ke peta dan terbitkan'));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump();
@@ -213,7 +251,7 @@ void main() {
       expect(saved?['floor_number'], 1);
       final floor = publishedFloor(saved!);
       expect(floor.alignment, isNotNull);
-      expect(floor.alignment!.radiusM, 25.0);
+      expect(floor.width, closeTo(34.0, 2.0));
       expect(saved!['document']['elements'].single['tool'], 'wall');
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox());

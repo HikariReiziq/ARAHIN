@@ -24,11 +24,14 @@ class CampusMap extends StatefulWidget {
     required this.openFloor,
     required this.onPlace,
     this.catalog,
+    this.presetPins = const [],
     this.manage,
     this.activeId = towerId,
     this.confirmed,
     this.browse,
     this.onFloorChanged,
+    this.onEditMergedFloor,
+    this.onOpenDirection,
     this.onOpenSearch,
     this.onOpenSensors,
   });
@@ -37,6 +40,7 @@ class CampusMap extends StatefulWidget {
   final ConfirmedPlace? confirmed;
   final ValueChanged<String>? browse;
   final CampusCatalog? catalog;
+  final List<BuildingPin> presetPins;
   final ValueChanged<String>? manage;
   final CampusBuilding building;
   final CampusFloor floor;
@@ -45,6 +49,8 @@ class CampusMap extends StatefulWidget {
   final VoidCallback openFloor;
   final ValueChanged<Place> onPlace;
   final ValueChanged<CampusFloor>? onFloorChanged;
+  final VoidCallback? onEditMergedFloor;
+  final VoidCallback? onOpenDirection;
   final VoidCallback? onOpenSearch;
   final VoidCallback? onOpenSensors;
 
@@ -124,6 +130,168 @@ class _CampusMapState extends State<CampusMap> {
     );
   }
 
+  List<BuildingPin> _allPins() {
+    final map = <String, BuildingPin>{
+      for (final p in widget.presetPins) p.id: p,
+      for (final p in widget.catalog?.pins ?? <BuildingPin>[]) p.id: p,
+    };
+    map.putIfAbsent(
+      towerId,
+      () => BuildingPin(
+        id: towerId,
+        name: widget.building.name,
+        center: widget.building.center,
+      ),
+    );
+    return map.values.toList(growable: false);
+  }
+
+  void _onPinTapped(BuildingPin pin, bool? managed) {
+    final isManaged = managed == true || pin.id == towerId;
+    if (widget.manage != null) {
+      if (isManaged) {
+        widget.manage!(pin.id);
+        return;
+      }
+      _showClaimBuildingSheet(pin);
+      return;
+    }
+    if (isManaged) {
+      if (widget.browse != null) {
+        widget.browse!(pin.id);
+      } else if (pin.id == towerId) {
+        widget.openFloor();
+      }
+      return;
+    }
+    _showVisitorUnclaimedSheet(pin);
+  }
+
+  void _showClaimBuildingSheet(BuildingPin pin) {
+    final pal = ArahinPalette.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: pal.cardSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  ArahinIconBadge(
+                    icon: Icons.apartment_rounded,
+                    background: pal.terracottaSoft,
+                    foreground: pal.terracotta,
+                    size: 46,
+                    iconSize: 24,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          pin.name,
+                          style: Theme.of(ctx).textTheme.headlineSmall,
+                        ),
+                        Text(
+                          'Belum diklaim · Tersedia untuk dikelola',
+                          style: Theme.of(ctx).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Anda dapat mengajukan klaim gedung ini dengan melampirkan minimal 1 lantai denah indoor (bentuk gedung peta akan disesuaikan otomatis di Studio Denah).',
+                style: Theme.of(ctx).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: pal.terracotta),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  widget.manage!(pin.id);
+                },
+                icon: const Icon(Icons.architecture_rounded),
+                label: const Text('Ajukan klaim dan buat denah'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showVisitorUnclaimedSheet(BuildingPin pin) {
+    final pal = ArahinPalette.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: pal.cardSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  ArahinIconBadge(
+                    icon: Icons.apartment_rounded,
+                    background: pal.softSurface,
+                    foreground: pal.ink,
+                    size: 46,
+                    iconSize: 24,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          pin.name,
+                          style: Theme.of(ctx).textTheme.headlineSmall,
+                        ),
+                        Text(
+                          'Denah indoor belum tersedia',
+                          style: Theme.of(ctx).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Pengelola gedung ini belum menerbitkan denah lantai. Jika Anda pengurus gedung, beralih ke Mode Pengelola di Pengaturan untuk mengklaim gedung ini.',
+                style: Theme.of(ctx).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Tutup'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pal = ArahinPalette.of(context);
@@ -132,6 +300,8 @@ class _CampusMapState extends State<CampusMap> {
     final alignment = floor.alignment;
     final catalog = widget.catalog;
     final isManager = widget.manage != null;
+    final allPins = _allPins();
+    final floorNumbers = [for (final f in widget.building.floors) f.number];
 
     return ListenableBuilder(
       listenable: Listenable.merge([loc, widget.sensors]),
@@ -232,57 +402,25 @@ class _CampusMapState extends State<CampusMap> {
                     ),
                   MarkerLayer(
                     markers: [
-                      for (final pin in catalog?.pins ?? <BuildingPin>[])
+                      for (final pin in allPins)
                         if (!showMergedIndoor || pin.id != widget.activeId)
                           Marker(
                             point: pin.center,
-                            width: 60,
-                            height: 60,
+                            width: currentZoom >= 17.2 ? 128 : 54,
+                            height: currentZoom >= 17.2 ? 68 : 54,
                             child: _BuildingPinButton(
                               pin: pin,
-                              managed: catalog?.managed?.contains(pin.id),
+                              managed:
+                                  catalog?.managed?.contains(pin.id) ??
+                                  (pin.id == towerId ? true : false),
                               isManager: isManager,
-                              onPressed: () {
-                                if (widget.manage != null) {
-                                  widget.manage!(pin.id);
-                                } else if (widget.browse != null) {
-                                  widget.browse!(pin.id);
-                                } else if (pin.id == towerId) {
-                                  widget.openFloor();
-                                } else {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        '${pin.name} · denah belum tersedia',
-                                      ),
-                                    ),
-                                  );
-                                }
-                              },
+                              showLabel: currentZoom >= 17.2,
+                              onPressed: () => _onPinTapped(
+                                pin,
+                                catalog?.managed?.contains(pin.id),
+                              ),
                             ),
                           ),
-                      if (!showMergedIndoor &&
-                          (catalog == null || !catalog.hasCatalog))
-                        Marker(
-                          point: widget.building.center,
-                          width: 60,
-                          height: 60,
-                          child: _BuildingPinButton(
-                            pin: BuildingPin.fromJson({
-                              'id': towerId,
-                              'name': widget.building.name,
-                              'latitude': widget.building.center.latitude,
-                              'longitude': widget.building.center.longitude,
-                            }),
-                            managed: true,
-                            isManager: isManager,
-                            onPressed: widget.manage == null
-                                ? (widget.browse == null
-                                      ? widget.openFloor
-                                      : () => widget.browse!(towerId))
-                                : () => widget.manage!(towerId),
-                          ),
-                        ),
                       if (alignment != null && showMergedIndoor)
                         for (final p in floor.places)
                           Marker(
@@ -292,11 +430,16 @@ class _CampusMapState extends State<CampusMap> {
                             ),
                             width: currentZoom >= 20.0
                                 ? 84
-                                : (p.kind == 'classroom' ? 42 : 28),
-                            height: currentZoom >= 20.0 ? 28 : 24,
+                                : (_isNumberedRoom(p)
+                                      ? (floor.places.length > 14 ? 32 : 44)
+                                      : (floor.places.length > 14 ? 22 : 28)),
+                            height: currentZoom >= 20.0
+                                ? 28
+                                : (floor.places.length > 14 ? 18 : 24),
                             child: _MergedRoomPin(
                               place: p,
                               compact: currentZoom < 20.0,
+                              dense: floor.places.length > 14,
                               confirmed:
                                   widget.confirmed?.floor == floor.number &&
                                   widget.confirmed?.id == p.id,
@@ -482,7 +625,7 @@ class _CampusMapState extends State<CampusMap> {
                           if (alignment != null)
                             ArahinStatusPill(
                               label: showMergedIndoor
-                                  ? 'Denah menyatu · dalam radius ${alignment.radiusM.round()} m'
+                                  ? 'Denah menyatu · Lt. ${floor.number} · radius ${alignment.radiusM.round()} m'
                                   : distanceToActive != null
                                   ? '${distanceToActive.round()} m · ketuk pin untuk denah'
                                   : 'Di luar radius · ketuk pin gedung',
@@ -525,7 +668,26 @@ class _CampusMapState extends State<CampusMap> {
               ),
             ),
 
-            // Right floating controls: floor switcher (when merged) + GPS button
+            // Bottom-left Google Maps-style vertical floor pill switcher (Item #9)
+            if (showMergedIndoor &&
+                floorNumbers.length > 1 &&
+                widget.onFloorChanged != null)
+              Positioned(
+                left: 14,
+                bottom: 206,
+                child: ArahinFloorPillSwitcher(
+                  floors: floorNumbers,
+                  activeFloor: floor.number,
+                  onSelected: (floorNum) {
+                    final target = widget.building.floors
+                        .where((f) => f.number == floorNum)
+                        .firstOrNull;
+                    if (target != null) widget.onFloorChanged!(target);
+                  },
+                ),
+              ),
+
+            // Right floating controls: Edit Denah (manager merged), Direction, & GPS
             Positioned(
               right: 14,
               bottom: 206,
@@ -533,55 +695,64 @@ class _CampusMapState extends State<CampusMap> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (showMergedIndoor &&
-                      widget.building.floors.length > 1 &&
-                      widget.onFloorChanged != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: pal.cardSurface,
+                      isManager &&
+                      widget.onEditMergedFloor != null) ...[
+                    Material(
+                      color: pal.cardSurface,
+                      elevation: 3,
+                      shadowColor: const Color(0x22000000),
+                      shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: pal.border),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x1E000000),
-                            blurRadius: 8,
-                            offset: Offset(0, 2),
-                          ),
-                        ],
+                        side: BorderSide(color: pal.terracotta, width: 1.4),
                       ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final f in widget.building.floors.reversed)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 2),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(10),
-                                onTap: () => widget.onFloorChanged!(f),
-                                child: Container(
-                                  width: 40,
-                                  height: 36,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: f.number == floor.number
-                                        ? pal.forest
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Text(
-                                    'L${f.number}',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: f.number == floor.number
-                                          ? Colors.white
-                                          : pal.ink,
-                                    ),
-                                  ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: widget.onEditMergedFloor,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.edit_location_alt_outlined,
+                                color: pal.terracotta,
+                                size: 22,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Edit',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: pal.terracotta,
                                 ),
                               ),
-                            ),
-                        ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (showMergedIndoor && widget.onOpenDirection != null) ...[
+                    Material(
+                      color: pal.forest,
+                      elevation: 3,
+                      shadowColor: const Color(0x22000000),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: IconButton(
+                        tooltip: 'Arahkan antar ruang',
+                        icon: const Icon(
+                          Icons.directions_rounded,
+                          color: Colors.white,
+                        ),
+                        onPressed: widget.onOpenDirection,
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -701,7 +872,9 @@ class _CampusMapState extends State<CampusMap> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      widget.building.name,
+                                      showMergedIndoor
+                                          ? '${widget.building.name} · Lt. ${floor.number}'
+                                          : widget.building.name,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: Theme.of(
@@ -745,26 +918,83 @@ class _CampusMapState extends State<CampusMap> {
                             ),
                           ],
                           const SizedBox(height: 12),
-                          FilledButton.icon(
-                            style: isManager
-                                ? FilledButton.styleFrom(
-                                    backgroundColor: pal.terracotta,
-                                  )
-                                : null,
-                            onPressed: isManager
-                                ? () => widget.manage!(widget.activeId)
-                                : widget.browse == null
-                                ? widget.openFloor
-                                : () => widget.browse!(widget.activeId),
-                            icon: Icon(
-                              isManager
-                                  ? Icons.architecture_rounded
-                                  : Icons.layers_outlined,
+                          if (isManager &&
+                              showMergedIndoor &&
+                              widget.onEditMergedFloor != null)
+                            Row(
+                              children: [
+                                Expanded(
+                                  flex: 3,
+                                  child: FilledButton.icon(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: pal.terracotta,
+                                    ),
+                                    onPressed: widget.onEditMergedFloor,
+                                    icon: const Icon(Icons.edit_outlined),
+                                    label: Text('Edit denah Lt. ${floor.number}'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 2,
+                                  child: OutlinedButton(
+                                    onPressed: () =>
+                                        widget.manage!(widget.activeId),
+                                    child: const Text('Kelola'),
+                                  ),
+                                ),
+                              ],
+                            )
+                          else if (!isManager &&
+                              showMergedIndoor &&
+                              widget.onOpenDirection != null)
+                            Row(
+                              children: [
+                                Expanded(
+                                  flex: 3,
+                                  child: FilledButton.icon(
+                                    onPressed: widget.browse == null
+                                        ? widget.openFloor
+                                        : () => widget.browse!(widget.activeId),
+                                    icon: const Icon(Icons.layers_outlined),
+                                    label: const Text('Buka denah'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 2,
+                                  child: OutlinedButton.icon(
+                                    onPressed: widget.onOpenDirection,
+                                    icon: const Icon(
+                                      Icons.directions_rounded,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Arahkan'),
+                                  ),
+                                ),
+                              ],
+                            )
+                          else
+                            FilledButton.icon(
+                              style: isManager
+                                  ? FilledButton.styleFrom(
+                                      backgroundColor: pal.terracotta,
+                                    )
+                                  : null,
+                              onPressed: isManager
+                                  ? () => widget.manage!(widget.activeId)
+                                  : widget.browse == null
+                                  ? widget.openFloor
+                                  : () => widget.browse!(widget.activeId),
+                              icon: Icon(
+                                isManager
+                                    ? Icons.architecture_rounded
+                                    : Icons.layers_outlined,
+                              ),
+                              label: Text(
+                                isManager ? 'Kelola gedung ini' : 'Buka denah',
+                              ),
                             ),
-                            label: Text(
-                              isManager ? 'Kelola gedung ini' : 'Buka denah',
-                            ),
-                          ),
                         ],
                       ),
                     ),
@@ -779,17 +1009,22 @@ class _CampusMapState extends State<CampusMap> {
   }
 }
 
+bool _isNumberedRoom(Place p) =>
+    p.kind == 'classroom' || RegExp(r'^\d{3,4}[A-Za-z]?$').hasMatch(p.id);
+
 class _BuildingPinButton extends StatelessWidget {
   const _BuildingPinButton({
     required this.pin,
     required this.managed,
     required this.isManager,
+    required this.showLabel,
     required this.onPressed,
   });
 
   final BuildingPin pin;
   final bool? managed;
   final bool isManager;
+  final bool showLabel;
   final VoidCallback onPressed;
 
   @override
@@ -809,24 +1044,56 @@ class _BuildingPinButton extends StatelessWidget {
 
     return Tooltip(
       message: tooltip,
-      child: Material(
-        color: bg,
-        shape: const CircleBorder(
-          side: BorderSide(color: Colors.white, width: 2.5),
-        ),
-        elevation: 3,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onPressed,
-          child: Center(
-            child: Icon(
-              managed == true
-                  ? Icons.verified_rounded
-                  : Icons.apartment_rounded,
-              color: Colors.white,
-              size: 24,
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Material(
+              color: bg,
+              shape: const CircleBorder(
+                side: BorderSide(color: Colors.white, width: 2.2),
+              ),
+              elevation: 3,
+              child: SizedBox(
+                width: 38,
+                height: 38,
+                child: Icon(
+                  managed == true
+                      ? Icons.verified_rounded
+                      : Icons.apartment_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
+              ),
             ),
-          ),
+            if (showLabel) ...[
+              const SizedBox(height: 2),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.94),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: managed == true ? pal.forest : pal.border,
+                    width: 1,
+                  ),
+                ),
+                child: Text(
+                  pin.name.replaceFirst('Departemen ', '').replaceFirst(' ITS', ''),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                    color: pal.ink,
+                  ),
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );
@@ -839,45 +1106,45 @@ class _MergedRoomPin extends StatelessWidget {
     required this.confirmed,
     required this.onTap,
     this.compact = false,
+    this.dense = false,
   });
 
   final Place place;
   final bool confirmed;
   final bool compact;
+  final bool dense;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final pal = ArahinPalette.of(context);
     final spec = roomKindSpec(place.kind);
-    final shortLabel = place.kind == 'classroom'
-        ? place.id
-        : place.name
-            .replaceFirst('Toilet perempuan', 'WC P')
-            .replaceFirst('Toilet laki-laki', 'WC L')
-            .replaceFirst('Toilet ', 'WC ')
-            .replaceFirst('Tangga ', 'Tg. ');
+    final shortLabel = compactPlaceLabel(place);
+    final numbered = _isNumberedRoom(place);
 
-    // Compact mode (zoom < 20): classrooms show crisp room number pill;
-    // facilities show 24x24 color-coded icon badges to prevent label collisions.
-    if (compact && place.kind != 'classroom') {
+    if (compact && !numbered) {
+      final box = dense ? 20.0 : 24.0;
       return Center(
         child: Tooltip(
           message: place.name,
           child: Material(
             color: confirmed ? pal.terracotta : spec.color,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-              side: const BorderSide(color: Colors.white, width: 1.5),
+              borderRadius: BorderRadius.circular(dense ? 6 : 8),
+              side: const BorderSide(color: Colors.white, width: 1.3),
             ),
             elevation: 2,
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: onTap,
               child: SizedBox(
-                width: 24,
-                height: 24,
-                child: Icon(spec.icon, size: 13.5, color: Colors.white),
+                width: box,
+                height: box,
+                child: Icon(
+                  spec.icon,
+                  size: dense ? 11.5 : 13.5,
+                  color: Colors.white,
+                ),
               ),
             ),
           ),
@@ -894,7 +1161,7 @@ class _MergedRoomPin extends StatelessWidget {
             borderRadius: BorderRadius.circular(999),
             side: BorderSide(
               color: confirmed ? Colors.white : spec.color,
-              width: 1.4,
+              width: dense && compact ? 1.1 : 1.4,
             ),
           ),
           elevation: 2,
@@ -903,8 +1170,8 @@ class _MergedRoomPin extends StatelessWidget {
             onTap: onTap,
             child: Padding(
               padding: EdgeInsets.symmetric(
-                horizontal: compact ? 5 : 6,
-                vertical: compact ? 2 : 3,
+                horizontal: compact ? (dense ? 3.5 : 5) : 6,
+                vertical: compact ? (dense ? 1.0 : 2) : 3,
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -923,7 +1190,7 @@ class _MergedRoomPin extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: compact ? 10 : 10.5,
+                        fontSize: compact ? (dense ? 8.2 : 10) : 10.5,
                         fontWeight: FontWeight.w800,
                         color: confirmed ? Colors.white : pal.ink,
                       ),

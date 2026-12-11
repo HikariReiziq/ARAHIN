@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'brand.dart';
+import 'building_footprint.dart';
 import 'building_plans.dart';
 import 'campus.dart';
 import 'campus_map.dart';
@@ -14,6 +15,8 @@ import 'instruments.dart';
 import 'location.dart';
 import 'management.dart';
 import 'onboarding.dart';
+import 'plan_drafts.dart';
+import 'plan_editor.dart';
 import 'plan_geometry.dart';
 import 'plan_symbols.dart';
 import 'sensor_check.dart';
@@ -90,6 +93,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
   final sensors = Instruments();
   ConfirmedPlace? confirmed;
   CampusCatalog? catalog;
+  List<BuildingPin> presetPins = const [];
   StreamSubscription<AuthState>? auth;
   bool? managerMode;
   bool modeLoaded = false;
@@ -104,6 +108,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_loadPresetPins());
     if (widget.client case final client?) {
       catalog = CampusCatalog(client)..addListener(catalogUpdated);
       refreshPublishedFloors(towerId);
@@ -116,53 +121,73 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
     restore();
   }
 
+  Future<void> _loadPresetPins() async {
+    final presets = await BuildingFootprintService.loadBundledBuildings();
+    if (!mounted || presets.isEmpty) return;
+    setState(() {
+      presetPins = [
+        for (final p in presets)
+          BuildingPin(id: p.id, name: p.name, center: p.center),
+      ];
+    });
+  }
+
   Future<void> refreshPublishedFloors([String? targetId]) async {
-    final client = widget.client;
-    if (client == null) return;
     final id = targetId ?? activeId;
-    try {
-      final rows = await client
-          .from('indoor_plans')
-          .select('floor_number,document')
-          .eq('building_id', id)
-          .order('floor_number');
-      if (!mounted || detail || id != activeId || rows.isEmpty) {
-        return;
+    final floors = {
+      if (id == towerId)
+        for (final f in widget.building.floors) f.number: f,
+    };
+    final published = <CampusFloor>[];
+    if (widget.client case final client?) {
+      try {
+        final rows = await client
+            .from('indoor_plans')
+            .select('floor_number,document')
+            .eq('building_id', id)
+            .order('floor_number');
+        for (final row in rows) {
+          final f = publishedFloor(row);
+          published.add(f);
+          floors[f.number] = f;
+        }
+      } catch (_) {
+        /* Installed campus floors remain available offline. */
       }
-      final floors = {
-        if (id == towerId)
-          for (final f in widget.building.floors) f.number: f,
-      };
-      final published = rows.map(publishedFloor).toList();
-      for (final f in published) {
-        floors[f.number] = f;
-      }
-      if (floors.isEmpty) return;
-      final sorted = floors.values.toList()
-        ..sort((a, b) => a.number.compareTo(b.number));
-      final pin = pinFor(id);
-      setState(() {
-        activeBuilding = CampusBuilding(
-          name: pin.name,
-          center: pin.center,
-          floors: sorted,
-        );
-        floor =
-            floors[floor.number] ??
-            published.where((f) => f.number == 1).firstOrNull ??
-            published.where((f) => f.number == 0).firstOrNull ??
-            published.first;
-      });
-    } catch (_) {
-      /* The installed campus floor remains available offline. */
     }
+    if (isManager) {
+      final drafts = await PlanLocalDraftStore.listDrafts(id);
+      for (final d in drafts) {
+        try {
+          final f = publishedFloor(d);
+          floors[f.number] = f;
+        } catch (_) {}
+      }
+    }
+    if (!mounted || detail || id != activeId || floors.isEmpty) return;
+    final sorted = floors.values.toList()
+      ..sort((a, b) => a.number.compareTo(b.number));
+    final pin = pinFor(id);
+    setState(() {
+      activeBuilding = CampusBuilding(
+        name: pin.name,
+        center: pin.center,
+        floors: sorted,
+      );
+      floor =
+          floors[floor.number] ??
+          published.where((f) => f.number == 1).firstOrNull ??
+          published.where((f) => f.number == 0).firstOrNull ??
+          sorted.first;
+    });
   }
 
   BuildingPin pinFor(String id) =>
       catalog?.pins.where((p) => p.id == id).firstOrNull ??
+      presetPins.where((p) => p.id == id).firstOrNull ??
       BuildingPin.fromJson({
-        'id': towerId,
-        'name': widget.building.name,
+        'id': id,
+        'name': id == towerId ? widget.building.name : id,
         'latitude': widget.building.center.latitude,
         'longitude': widget.building.center.longitude,
       });
@@ -416,7 +441,10 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
     await openFloor();
   }
 
-  Future<void> openFloor([Place? initial]) async {
+  Future<void> openFloor([
+    Place? initial,
+    bool openDirection = false,
+  ]) async {
     if (!mounted || detail) return;
     location.gate.markOpened();
     detail = true;
@@ -443,6 +471,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
           building: activeBuilding,
           floor: floor,
           initialPlace: initial,
+          openDirectionOnStart: openDirection,
           confirmed: confirmed,
           sensors: sensors,
           location: location,
@@ -457,6 +486,64 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
     if (!mounted) return;
     detail = false;
     sync();
+  }
+
+  /// Opens Studio Denah directly for the currently merged floor on the map
+  /// (Items #1 & #10): approved owners can publish live to `indoor_plans`;
+  /// unapproved or offline managers can edit and save as a local draft.
+  Future<void> editActiveMergedFloor() async {
+    if (!mounted || detail || !isManager) return;
+    final user = signedInUser(widget.client);
+    if (user == null) {
+      await account(activeId, true);
+      return;
+    }
+    detail = true;
+    sync();
+    var approved = false;
+    Json? row = await PlanLocalDraftStore.loadDraft(activeId, floor.number);
+    try {
+      final claimRow = await widget.client!
+          .from('building_claims')
+          .select('status')
+          .eq('building_id', activeId)
+          .eq('applicant_id', user.id)
+          .maybeSingle()
+          .timeout(const Duration(seconds: 4));
+      approved = claimRow?['status'] == 'approved';
+      row ??= await widget.client!
+          .from('indoor_plans')
+          .select()
+          .eq('building_id', activeId)
+          .eq('floor_number', floor.number)
+          .maybeSingle()
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {
+      approved = false;
+    }
+    row ??= await PlanLocalDraftStore.rowFromImplementedFloor(
+      buildingId: activeId,
+      buildingName: activeBuilding.name,
+      floor: floor,
+    );
+    if (!mounted) return;
+    final ok = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PlanEditor(
+          client: widget.client,
+          pin: pinFor(activeId),
+          row: row,
+          canPublish: approved,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    detail = false;
+    sync();
+    if (ok == true) {
+      await refreshPublishedFloors(activeId);
+    }
   }
 
   Future<void> openSensors() async {
@@ -494,6 +581,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
     final pal = ArahinPalette.of(context);
     final pins = {
       towerId: pinFor(towerId),
+      for (final p in presetPins) p.id: p,
       for (final p in catalog?.pins ?? <BuildingPin>[]) p.id: p,
     }.values.toList();
     final matchingPins = pins
@@ -618,6 +706,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
     final pal = ArahinPalette.of(context);
     final pins = {
       towerId: pinFor(towerId),
+      for (final p in presetPins) p.id: p,
       for (final p in catalog?.pins ?? <BuildingPin>[]) p.id: p,
     }.values.toList();
 
@@ -709,6 +798,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
           confirmed: confirmed,
           browse: (id) => browse(pinFor(id)),
           catalog: catalog,
+          presetPins: presetPins,
           manage: isManager && signedInUser(widget.client) != null
               ? account
               : null,
@@ -719,6 +809,10 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
           openFloor: openFloor,
           onPlace: openFloor,
           onFloorChanged: (f) => setState(() => floor = f),
+          onEditMergedFloor: isManager && signedInUser(widget.client) != null
+              ? editActiveMergedFloor
+              : null,
+          onOpenDirection: () => openFloor(null, true),
           onOpenSearch: () {
             setState(() => tab = directoryTabIndex);
             sync();

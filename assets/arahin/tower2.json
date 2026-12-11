@@ -15,6 +15,9 @@
         "topRight": [-7.2853988, 112.7955635],
         "bottomLeft": [-7.2850924, 112.7951212]
       },
+      "corridors": [
+        [[10.0, 1.2], [10.0, 38.0]]
+      ],
       "places": [
         {
           "id": "wc-p",
@@ -92,6 +95,239 @@
           "kind": "classroom",
           "xM": 16.15,
           "yM": 35.3
+        }
+      ]
+    },
+    {
+      "number": 10,
+      "image": "assets/arahin/tower2-l10.png",
+      "widthM": 20,
+      "lengthM": 40,
+      "alignment": {
+        "verified": true,
+        "radiusM": 45,
+        "topLeft": [-7.2851029, 112.7955706],
+        "topRight": [-7.2853988, 112.7955635],
+        "bottomLeft": [-7.2850924, 112.7951212]
+      },
+      "corridors": [
+        [[10.0, 1.0], [10.0, 39.0]],
+        [[10.0, 1.2], [18.5, 1.2]],
+        [[10.0, 38.8], [1.5, 38.8]],
+        [[4.5, 15.6], [15.5, 15.6]],
+        [[4.5, 26.2], [15.5, 26.2]],
+        [[15.2, 15.6], [15.2, 36.8]]
+      ],
+      "places": [
+        {
+          "id": "1001",
+          "name": "Ruang Dosen 1001",
+          "kind": "office",
+          "xM": 17.8,
+          "yM": 8.7
+        },
+        {
+          "id": "1002",
+          "name": "Ruang Dosen 1002",
+          "kind": "office",
+          "xM": 13.5,
+          "yM": 12.0
+        },
+        {
+          "id": "1003",
+          "name": "Ruang Dosen 1003",
+          "kind": "office",
+          "xM": 17.8,
+          "yM": 12.7
+        },
+        {
+          "id": "1004",
+          "name": "Ruang Dosen 1004",
+          "kind": "office",
+          "xM": 13.5,
+          "yM": 18.9
+        },
+        {
+          "id": "1005",
+          "name": "Ruang Dosen 1005",
+          "kind": "office",
+          "xM": 17.8,
+          "yM": 17.9
+        },
+        {
+          "id": "1006",
+          "name": "Ruang Dosen 1006",
+          "kind": "office",
+          "xM": 13.5,
+          "yM": 22.7
+        },
+        {
+          "id": "1007",
+          "name": "Ruang Dosen 1007",
+          "kind": "office",
+          "xM": 17.8,
+          "yM": 23.3
+        },
+        {
+          "id": "1008",
+          "name": "Ruang Dosen 1008",
+          "kind": "office",
+          "xM": 13.1,
+          "yM": 29.2
+        },
+        {
+          "id": "1009",
+          "name": "Ruang Dosen 1009",
+          "kind": "office",
+          "xM": 17.8,
+          "yM": 28.7
+        },
+        {
+          "id": "1010",
+          "name": "Ruang Dosen 1010",
+          "kind": "office",
+          "xM": 13.1,
+          "yM": 34.2
+        },
+        {
+          "id": "1011",
+          "name": "Ruang Dosen 1011",
+          "kind": "office",
+          "xM": 17.8,
+          "yM": 36.9
+        },
+        {
+          "id": "1012",
+          "name": "Ruang Dosen 1012",
+          "kind": "office",
+          "xM": 13.5,
+          "yM": 38.4
+        },
+        {
+          "id": "1013",
+          "name": "Ruang Dosen 1013",
+          "kind": "office",
+          "xM": 6.4,
+          "yM": 29.8
+        },
+        {
+          "id": "1014",
+          "name": "Ruang Dosen 1014",
+          "kind": "office",
+          "xM": 2.1,
+          "yM": 29.0
+        },
+        {
+          "id": "1015",
+          "name": "Ruang Dosen 1015",
+          "kind": "office",
+          "xM": 6.4,
+          "yM": 22.7
+        },
+        {
+          "id": "1016",
+          "name": "Ruang Dosen 1016",
+          "kind": "office",
+          "xM": 2.1,
+          "yM": 23.4
+        },
+        {
+          "id": "1017",
+          "name": "Ruang Dosen 1017",
+          "kind": "office",
+          "xM": 6.4,
+          "yM": 18.9
+        },
+        {
+          "id": "1018",
+          "name": "Ruang Dosen 1018",
+          "kind": "office",
+          "xM": 2.1,
+          "yM": 17.9
+        },
+        {
+          "id": "1019",
+          "name": "Ruang Dosen 1019",
+          "kind": "office",
+          "xM": 6.4,
+          "yM": 12.0
+        },
+        {
+          "id": "1020",
+          "name": "Ruang Dosen 1020",
+          "kind": "office",
+          "xM": 2.1,
+          "yM": 12.7
+        },
+        {
+          "id": "mushola-l10",
+          "name": "Mushola Pria",
+          "kind": "prayer",
+          "xM": 2.8,
+          "yM": 8.7
+        },
+        {
+          "id": "wc-wanita-l10",
+          "name": "Toilet Wanita",
+          "kind": "toilet",
+          "xM": 2.0,
+          "yM": 1.8
+        },
+        {
+          "id": "wc-pria-l10",
+          "name": "Toilet Pria",
+          "kind": "toilet",
+          "xM": 2.0,
+          "yM": 5.4
+        },
+        {
+          "id": "wc-difabel-l10",
+          "name": "Toilet Difabel",
+          "kind": "toilet",
+          "xM": 6.3,
+          "yM": 3.6
+        },
+        {
+          "id": "pantry-el-l10",
+          "name": "Pantry Timur",
+          "kind": "canteen",
+          "xM": 13.5,
+          "yM": 8.2
+        },
+        {
+          "id": "pantry-stat-l10",
+          "name": "Pantry Barat",
+          "kind": "canteen",
+          "xM": 17.8,
+          "yM": 32.6
+        },
+        {
+          "id": "lift-el-l10",
+          "name": "Lift Elektro (1-2)",
+          "kind": "lift",
+          "xM": 14.5,
+          "yM": 4.6
+        },
+        {
+          "id": "stair-el-l10",
+          "name": "Tangga Elektro",
+          "kind": "stairs",
+          "xM": 18.1,
+          "yM": 4.6
+        },
+        {
+          "id": "lift-stat-l10",
+          "name": "Lift Statistika (3-4)",
+          "kind": "lift",
+          "xM": 5.5,
+          "yM": 34.8
+        },
+        {
+          "id": "stair-stat-l10",
+          "name": "Tangga Statistika",
+          "kind": "stairs",
+          "xM": 1.9,
+          "yM": 34.8
         }
       ]
     }

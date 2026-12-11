@@ -8,6 +8,7 @@ import 'brand.dart';
 import 'building_plans.dart';
 import 'campus.dart';
 import 'catalog.dart';
+import 'plan_drafts.dart';
 import 'plan_editor.dart';
 import 'profile_photo.dart';
 
@@ -75,6 +76,9 @@ class _ManagementPageState extends State<ManagementPage> {
     super.initState();
     userId = signedInUser(client)?.id;
     refresh();
+    if (pendingDraft == null) {
+      unawaited(_restoreSavedLocalDraft());
+    }
     auth = client.auth.onAuthStateChange.listen(
       (_) => syncSession(),
       onError: (Object _) {
@@ -198,6 +202,22 @@ class _ManagementPageState extends State<ManagementPage> {
     }
   }
 
+  Future<void> _restoreSavedLocalDraft() async {
+    final drafts = await PlanLocalDraftStore.listDrafts(widget.buildingId);
+    if (!mounted || pendingDraft != null || drafts.isEmpty) return;
+    final latest = drafts.last;
+    final doc = latest['document'];
+    if (doc is Json && doc['preview'] is String) {
+      setState(() {
+        pendingDraft = PlanDraftBundle(
+          floorNumber: latest['floor_number'] as int,
+          name: (latest['name'] as String?) ?? 'Draf denah',
+          document: doc,
+        );
+      });
+    }
+  }
+
   Future<void> prepareInitialFloor() async {
     final draft = await Navigator.push<PlanDraftBundle>(
       context,
@@ -206,6 +226,7 @@ class _ManagementPageState extends State<ManagementPage> {
           client: client,
           pin: activePin,
           draftMode: true,
+          canPublish: false,
         ),
       ),
     );
@@ -227,6 +248,20 @@ class _ManagementPageState extends State<ManagementPage> {
       );
       return;
     }
+    // Ensure building exists in public.buildings when claiming newly discovered/preset buildings.
+    try {
+      await client.rpc<void>(
+        'arahin_register_building_for_claim',
+        params: {
+          'target_id': widget.buildingId,
+          'target_name': activePin.name,
+          'target_lat': activePin.center.latitude,
+          'target_lon': activePin.center.longitude,
+        },
+      );
+    } catch (_) {
+      // Safe fallback when building already exists or migration 0005 is not yet applied.
+    }
     await client.rpc<void>(
       'arahin_submit_claim_with_plan',
       params: {
@@ -236,6 +271,7 @@ class _ManagementPageState extends State<ManagementPage> {
         'plan_document': draft.document,
       },
     );
+    await PlanLocalDraftStore.deleteDraft(widget.buildingId, draft.floorNumber);
     if (mounted) {
       setState(() {
         pendingDraft = null;
@@ -600,6 +636,16 @@ class _ManagementPageState extends State<ManagementPage> {
                                           width: 72,
                                           height: 54,
                                           fit: BoxFit.cover,
+                                          errorBuilder: (_, _, _) => Container(
+                                            width: 72,
+                                            height: 54,
+                                            color: p.forestSoft,
+                                            alignment: Alignment.center,
+                                            child: Icon(
+                                              Icons.layers_outlined,
+                                              color: p.forest,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                       const SizedBox(width: 10),

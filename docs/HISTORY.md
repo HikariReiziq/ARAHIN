@@ -4,6 +4,19 @@ Dokumen ini mencatat kronologi milestone, perubahan desain, perbaikan bug, dan a
 
 ---
 
+## [2026-12-11] Fase 7: Lantai 10 (1001-1020), Kapsul Lantai Vertikal, Direction Kompas, Studio Denah 2D Baru, Footprint Auto-Fit, AI Multi-Key, & 19 Pin Gedung ITS
+
+- **Perubahan:**
+  - **Lantai 10 & Kapsul Lantai:** Merender [tower2-l10.png](file:///home/reiziqzip/AndroidStudioProjects/ARAHIN-RND/assets/arahin/tower2-l10.png) (`480x960`, palet eksak Lantai 7, rotasi 90° CCW sesuai OSM `way/1392707940`), menambahkan Lantai 10 dengan 20 ruang dosen `1001..1020` + fasilitas dan graf koridor ke `assets/arahin/tower2.json`, serta membuat komponen kapsul pemilih lantai kiri bawah `ArahinFloorPillSwitcher` bergaya Google Maps (`10` di atas, `7` di bawah) di `brand.dart`, `campus_map.dart`, dan `floor_view.dart`.
+  - **Navigasi Direction & Panah Mata Angin:** Menambahkan `lib/arahin/indoor_routing.dart` (A* koridor intra-lantai & lintas-lantai via Lift/Tangga, azimuth dunia nyata, panduan belok relatif) dan mengintegrasikan pemilih `Dari -> Ke`, garis rute di denah, serta HUD panah kompas mata angin real-time di `floor_view.dart`.
+  - **Footprint-First Auto-Fit & AI Multi-Key Anti Rate-Limit:** Menambahkan `lib/arahin/building_footprint.dart` (ENU metric OBB Rotating Calipers + `uvPolygon` + solver rotasi foto kompas), `lib/arahin/plan_templates.dart` (5 template adaptif poligon), `lib/arahin/gemini_key_pool.dart` (sliding-window RPM/TPM/RPD, auto-endpoint Vertex `AQ.` vs AI Studio `AIza`, failover 429, fallback model tier), memperbarui `plan_ai_standardizer.dart`, `plan_geometry.dart`, Edge Function `supabase/functions/standardize-floorplan/index.ts`, dan panduan `supabase/README.md`, serta menghapus form input API key dari `settings_page.dart`.
+  - **Perombakan Studio Denah 2D & Aset Eksternal:** Mengompilasi 41 aset ikon eksternal open-source (Pictogrammers MDI & Tabler Icons, `assets/arahin/symbols/`) ke PNG 128x128 jernih, merombak `plan_editor.dart` menjadi full-canvas mobile-first dengan masking siluet L/U/T transparan saat ekspor, `Draggable` drag-to-spawn instan, multi-select (*marquee* & hapus massal + 1 Undo), handle perpanjang/resize on-canvas >= `48x48 dp` hingga `8.0x`, serta `plan_alignment.dart` dengan tombol `Auto OSM`, `Putar 90°`, dan `Balik 180°`.
+  - **Edit Denah Terimplementasi, Draf Lokal, Edit Langsung dari Overlay, & 19 Pin Gedung ITS:** Menambahkan `assets/arahin/campus_buildings.json` (19 poligon OSM gedung ITS), migrasi `supabase/migrations/202612110005_campus_buildings.sql`, `lib/arahin/plan_drafts.dart`, integrasi `Edit lantai` untuk semua lantai bawaan/cloud di `building_plans.dart`, serta tombol langsung `Edit denah Lt. X` saat overlay menyatu di `campus_map.dart` dan `app.dart`.
+  - **Perbaikan Defensif:** Menambahkan pengecekan magic-byte gambar di `profile_photo.dart`, `errorBuilder` pratinjau draf di `management.dart`, dan mengganti fixture PNG CRC rusak di `test/arahin_cloud_survey_test.dart`.
+- **Bukti Uji:** `flutter analyze --no-pub` bersih (0 isu), **107/107 tes Flutter lulus** (termasuk `arahin_routing_test`, `arahin_ai_key_pool_test`, `arahin_footprint_autofit_test`), verifikasi layar langsung di Samsung Galaxy A54 tanpa error `logcat`, dan APK debug final (`--dart-define-from-file=.env`) berhasil dibangun.
+
+---
+
 ## [2026-12-11] Fase 6: Inisialisasi GitHub, Panduan Tim, & Memori Lintas AI Agent
 
 - **Perubahan:**

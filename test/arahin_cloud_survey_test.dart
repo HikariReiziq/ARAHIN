@@ -243,14 +243,18 @@ void main() {
       );
       final live = CampusCatalog(client);
       await live.refresh();
-      expect(live.pins.single.center.latitude, -7.2852);
+      expect(
+        live.pins.firstWhere((p) => p.id == towerId).center.latitude,
+        -7.2852,
+      );
+      expect(live.pins.length, greaterThan(1));
       expect(live.managed, contains(towerId));
       live.dispose();
       online = false;
       final cached = CampusCatalog(client);
       await cached.refresh();
       expect(cached.hasCatalog, isTrue);
-      expect(cached.pins.single.id, towerId);
+      expect(cached.pins.any((p) => p.id == towerId), isTrue);
       expect(cached.status, contains('offline'));
       expect(cached.managed, isNull);
       cached.dispose();
@@ -262,7 +266,7 @@ void main() {
     'Building claim requires an initial floor plan draft and calls arahin_submit_claim_with_plan',
     (tester) async {
       final png1x1 = base64Decode(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2S8AAAAASUVORK5CYII=',
+        'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGOUCHP4z8DAwMDEAAUAGOABsUmk4y8AAAAASUVORK5CYII=',
       );
       Map<String, dynamic>? submittedPayload;
       String? claimStatus;

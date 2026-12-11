@@ -72,13 +72,13 @@ const roomKinds = <RoomKindSpec>[
   ),
   RoomKindSpec(
     id: 'office',
-    label: 'Kantor',
+    label: 'Dosen / Kantor',
     icon: Icons.business_center_outlined,
     color: Color(0xff475569),
   ),
   RoomKindSpec(
     id: 'canteen',
-    label: 'Kantin',
+    label: 'Pantry / Kantin',
     icon: Icons.local_cafe_outlined,
     color: Color(0xffB45309),
   ),
@@ -118,7 +118,10 @@ class PlanSymbolSpec {
     this.widthFactor = 1.0,
     this.heightFactor = 1.0,
     this.badgeColor,
+    this.surfaceColor,
+    this.iconAsset,
     this.vector = false,
+    this.resizableAxes = false,
   });
 
   final String id;
@@ -128,7 +131,10 @@ class PlanSymbolSpec {
   final double widthFactor;
   final double heightFactor;
   final Color? badgeColor;
+  final Color? surfaceColor;
+  final String? iconAsset;
   final bool vector;
+  final bool resizableAxes;
 }
 
 const planSymbols = <PlanSymbolSpec>[
@@ -138,9 +144,10 @@ const planSymbols = <PlanSymbolSpec>[
     label: 'Dinding',
     category: SymbolCategory.wall,
     icon: Icons.horizontal_rule_rounded,
-    widthFactor: 3.0,
+    widthFactor: 3.2,
     heightFactor: 0.34,
     vector: true,
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'room_rect',
@@ -150,6 +157,7 @@ const planSymbols = <PlanSymbolSpec>[
     widthFactor: 2.8,
     heightFactor: 2.1,
     vector: true,
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'room_l',
@@ -159,6 +167,7 @@ const planSymbols = <PlanSymbolSpec>[
     widthFactor: 2.6,
     heightFactor: 2.4,
     vector: true,
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'room_t',
@@ -168,15 +177,17 @@ const planSymbols = <PlanSymbolSpec>[
     widthFactor: 2.8,
     heightFactor: 2.2,
     vector: true,
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'wall_partition',
     label: 'Partisi',
     category: SymbolCategory.wall,
     icon: Icons.more_horiz_rounded,
-    widthFactor: 2.8,
+    widthFactor: 3.0,
     heightFactor: 0.25,
     vector: true,
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'pillar_square',
@@ -186,6 +197,7 @@ const planSymbols = <PlanSymbolSpec>[
     widthFactor: 0.72,
     heightFactor: 0.72,
     vector: true,
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'pillar_round',
@@ -195,6 +207,7 @@ const planSymbols = <PlanSymbolSpec>[
     widthFactor: 0.72,
     heightFactor: 0.72,
     vector: true,
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'stairs_straight',
@@ -202,214 +215,249 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.wall,
     icon: Icons.stairs_outlined,
     widthFactor: 2.0,
-    heightFactor: 1.1,
-    vector: true,
+    heightFactor: 1.25,
+    surfaceColor: Color(0xffEEE8D7),
+    iconAsset: 'assets/arahin/symbols/stairs_straight.png',
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'lift_box',
     label: 'Lift',
     category: SymbolCategory.wall,
     icon: Icons.elevator_outlined,
-    widthFactor: 1.35,
-    heightFactor: 1.35,
-    vector: true,
+    widthFactor: 1.45,
+    heightFactor: 1.45,
+    surfaceColor: Color(0xffF1E4BF),
+    iconAsset: 'assets/arahin/symbols/lift_box.png',
+    resizableAxes: true,
   ),
 
-  // 2. Pintu & Jendela
+  // 2. Pintu & Jendela (eksternal SVG)
   PlanSymbolSpec(
     id: 'door',
     label: 'Pintu',
     category: SymbolCategory.opening,
     icon: Icons.door_front_door_outlined,
-    widthFactor: 1.25,
-    heightFactor: 1.25,
-    vector: true,
+    widthFactor: 1.2,
+    heightFactor: 1.2,
+    surfaceColor: Color(0xffF7F6EE),
+    iconAsset: 'assets/arahin/symbols/door.png',
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'door_double',
     label: 'Pintu ganda',
     category: SymbolCategory.opening,
     icon: Icons.meeting_room_outlined,
-    widthFactor: 1.9,
+    widthFactor: 1.55,
     heightFactor: 1.15,
-    vector: true,
+    surfaceColor: Color(0xffF7F6EE),
+    iconAsset: 'assets/arahin/symbols/door_double.png',
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'door_sliding',
     label: 'Pintu geser',
     category: SymbolCategory.opening,
     icon: Icons.door_sliding_outlined,
-    widthFactor: 1.9,
-    heightFactor: 0.45,
-    vector: true,
+    widthFactor: 1.6,
+    heightFactor: 1.0,
+    surfaceColor: Color(0xffF7F6EE),
+    iconAsset: 'assets/arahin/symbols/door_sliding.png',
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'door_revolving',
     label: 'Pintu putar',
     category: SymbolCategory.opening,
     icon: Icons.motion_photos_on_outlined,
-    widthFactor: 1.35,
-    heightFactor: 1.35,
-    vector: true,
+    widthFactor: 1.3,
+    heightFactor: 1.3,
+    surfaceColor: Color(0xffF7F6EE),
+    iconAsset: 'assets/arahin/symbols/door_revolving.png',
   ),
   PlanSymbolSpec(
     id: 'window',
     label: 'Jendela',
     category: SymbolCategory.opening,
     icon: Icons.window_outlined,
-    widthFactor: 2.0,
-    heightFactor: 0.36,
-    vector: true,
+    widthFactor: 1.45,
+    heightFactor: 0.9,
+    surfaceColor: Color(0xffE8F1FA),
+    iconAsset: 'assets/arahin/symbols/window.png',
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'window_wide',
     label: 'Jendela lebar',
     category: SymbolCategory.opening,
     icon: Icons.view_column_outlined,
-    widthFactor: 2.8,
-    heightFactor: 0.36,
-    vector: true,
+    widthFactor: 1.9,
+    heightFactor: 0.9,
+    surfaceColor: Color(0xffE8F1FA),
+    iconAsset: 'assets/arahin/symbols/window_wide.png',
+    resizableAxes: true,
   ),
 
-  // 3. Dapur & Kamar Mandi
+  // 3. Dapur & Kamar Mandi (eksternal SVG)
   PlanSymbolSpec(
     id: 'toilet',
     label: 'Toilet',
     category: SymbolCategory.wet,
     icon: Icons.wc_rounded,
-    widthFactor: 1.0,
+    widthFactor: 1.2,
     heightFactor: 1.2,
-    vector: true,
+    surfaceColor: Color(0xffE0E9EC),
+    iconAsset: 'assets/arahin/symbols/toilet.png',
   ),
   PlanSymbolSpec(
     id: 'sink',
     label: 'Wastafel',
     category: SymbolCategory.wet,
     icon: Icons.wash_outlined,
-    widthFactor: 1.1,
-    heightFactor: 0.9,
-    vector: true,
+    widthFactor: 1.15,
+    heightFactor: 1.15,
+    surfaceColor: Color(0xffE0E9EC),
+    iconAsset: 'assets/arahin/symbols/sink.png',
   ),
   PlanSymbolSpec(
     id: 'shower',
     label: 'Kamar mandi',
     category: SymbolCategory.wet,
     icon: Icons.shower_outlined,
-    widthFactor: 1.3,
-    heightFactor: 1.3,
-    vector: true,
+    widthFactor: 1.25,
+    heightFactor: 1.25,
+    surfaceColor: Color(0xffE0E9EC),
+    iconAsset: 'assets/arahin/symbols/shower.png',
   ),
   PlanSymbolSpec(
     id: 'kitchen',
     label: 'Kompor / Dapur',
     category: SymbolCategory.wet,
     icon: Icons.kitchen_outlined,
-    widthFactor: 1.4,
-    heightFactor: 1.0,
-    vector: true,
+    widthFactor: 1.35,
+    heightFactor: 1.15,
+    surfaceColor: Color(0xffF2E9D2),
+    iconAsset: 'assets/arahin/symbols/kitchen.png',
   ),
   PlanSymbolSpec(
     id: 'fridge',
     label: 'Kulkas',
     category: SymbolCategory.wet,
     icon: Icons.kitchen_rounded,
-    widthFactor: 1.0,
-    heightFactor: 1.0,
-    vector: true,
+    widthFactor: 1.1,
+    heightFactor: 1.1,
+    surfaceColor: Color(0xffF2E9D2),
+    iconAsset: 'assets/arahin/symbols/fridge.png',
   ),
   PlanSymbolSpec(
     id: 'trash',
     label: 'Tempat sampah',
     category: SymbolCategory.wet,
     icon: Icons.delete_outline_rounded,
-    widthFactor: 0.85,
-    heightFactor: 0.85,
+    widthFactor: 1.0,
+    heightFactor: 1.0,
     badgeColor: Color(0xff52665E),
+    iconAsset: 'assets/arahin/symbols/trash.png',
   ),
 
-  // 4. Dalam Ruangan & Furnitur
+  // 4. Dalam Ruangan & Furnitur (eksternal SVG)
   PlanSymbolSpec(
     id: 'furniture',
     label: 'Meja',
     category: SymbolCategory.interior,
     icon: Icons.table_restaurant_outlined,
-    widthFactor: 1.6,
-    heightFactor: 1.05,
-    vector: true,
+    widthFactor: 1.45,
+    heightFactor: 1.1,
+    surfaceColor: Color(0xffF7F6EE),
+    iconAsset: 'assets/arahin/symbols/furniture.png',
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'meeting_table',
     label: 'Meja rapat',
     category: SymbolCategory.interior,
     icon: Icons.workspaces_outline,
-    widthFactor: 2.2,
-    heightFactor: 1.3,
-    vector: true,
+    widthFactor: 1.85,
+    heightFactor: 1.25,
+    surfaceColor: Color(0xffF7F6EE),
+    iconAsset: 'assets/arahin/symbols/meeting_table.png',
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'chair',
     label: 'Kursi',
     category: SymbolCategory.interior,
     icon: Icons.chair_alt_outlined,
-    widthFactor: 0.85,
-    heightFactor: 0.85,
-    vector: true,
+    widthFactor: 1.0,
+    heightFactor: 1.0,
+    surfaceColor: Color(0xffF7F6EE),
+    iconAsset: 'assets/arahin/symbols/chair.png',
   ),
   PlanSymbolSpec(
     id: 'sofa',
     label: 'Sofa',
     category: SymbolCategory.interior,
     icon: Icons.weekend_outlined,
-    widthFactor: 1.9,
-    heightFactor: 0.95,
-    vector: true,
+    widthFactor: 1.7,
+    heightFactor: 1.05,
+    surfaceColor: Color(0xffF7F6EE),
+    iconAsset: 'assets/arahin/symbols/sofa.png',
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'cabinet',
     label: 'Lemari / Rak',
     category: SymbolCategory.interior,
     icon: Icons.shelves,
-    widthFactor: 1.7,
-    heightFactor: 0.65,
-    vector: true,
+    widthFactor: 1.4,
+    heightFactor: 1.0,
+    surfaceColor: Color(0xffF7F6EE),
+    iconAsset: 'assets/arahin/symbols/cabinet.png',
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'whiteboard',
     label: 'Papan tulis',
     category: SymbolCategory.interior,
     icon: Icons.art_track_outlined,
-    widthFactor: 2.1,
-    heightFactor: 0.35,
-    vector: true,
+    widthFactor: 1.7,
+    heightFactor: 0.9,
+    surfaceColor: Color(0xffE4F2EB),
+    iconAsset: 'assets/arahin/symbols/whiteboard.png',
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'ac_unit',
     label: 'AC',
     category: SymbolCategory.interior,
     icon: Icons.ac_unit_rounded,
-    widthFactor: 1.2,
-    heightFactor: 0.5,
+    widthFactor: 1.3,
+    heightFactor: 0.95,
     badgeColor: Color(0xff1E60A8),
+    iconAsset: 'assets/arahin/symbols/ac_unit.png',
   ),
   PlanSymbolSpec(
     id: 'plant',
     label: 'Tanaman',
     category: SymbolCategory.interior,
     icon: Icons.park_outlined,
-    widthFactor: 0.95,
-    heightFactor: 0.95,
+    widthFactor: 1.05,
+    heightFactor: 1.05,
     badgeColor: Color(0xff2E7D4F),
+    iconAsset: 'assets/arahin/symbols/plant.png',
   ),
 
-  // 5. Bentuk Jalan
+  // 5. Bentuk Jalan & Koridor (vektor parametrik melar)
   PlanSymbolSpec(
     id: 'road',
-    label: 'Jalan lurus',
+    label: 'Koridor / Jalan',
     category: SymbolCategory.road,
     icon: Icons.add_road_rounded,
     widthFactor: 3.0,
-    heightFactor: 0.72,
+    heightFactor: 0.85,
     vector: true,
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'road_turn',
@@ -419,6 +467,7 @@ const planSymbols = <PlanSymbolSpec>[
     widthFactor: 2.1,
     heightFactor: 2.1,
     vector: true,
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'road_t',
@@ -428,6 +477,7 @@ const planSymbols = <PlanSymbolSpec>[
     widthFactor: 2.4,
     heightFactor: 2.0,
     vector: true,
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'road_cross',
@@ -437,24 +487,27 @@ const planSymbols = <PlanSymbolSpec>[
     widthFactor: 2.2,
     heightFactor: 2.2,
     vector: true,
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'zebra_cross',
     label: 'Penyeberangan',
     category: SymbolCategory.road,
     icon: Icons.dehaze_rounded,
-    widthFactor: 1.6,
+    widthFactor: 1.7,
     heightFactor: 1.0,
     vector: true,
+    resizableAxes: true,
   ),
 
-  // 6. Bentuk Lalu Lintas
+  // 6. Bentuk Lalu Lintas (eksternal SVG)
   PlanSymbolSpec(
     id: 'traffic',
     label: 'Lampu lalu lintas',
     category: SymbolCategory.traffic,
     icon: Icons.traffic_outlined,
     badgeColor: Color(0xffB45309),
+    iconAsset: 'assets/arahin/symbols/traffic.png',
   ),
   PlanSymbolSpec(
     id: 'traffic_stop',
@@ -462,6 +515,7 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.traffic,
     icon: Icons.pan_tool_outlined,
     badgeColor: Color(0xffC23B26),
+    iconAsset: 'assets/arahin/symbols/traffic_stop.png',
   ),
   PlanSymbolSpec(
     id: 'traffic_parking',
@@ -469,15 +523,17 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.traffic,
     icon: Icons.local_parking_rounded,
     badgeColor: Color(0xff1E60A8),
+    iconAsset: 'assets/arahin/symbols/traffic_parking.png',
   ),
   PlanSymbolSpec(
     id: 'traffic_arrow',
     label: 'Panah arah',
     category: SymbolCategory.traffic,
     icon: Icons.arrow_forward_rounded,
-    widthFactor: 1.5,
-    heightFactor: 0.75,
+    widthFactor: 1.6,
+    heightFactor: 0.78,
     vector: true,
+    resizableAxes: true,
   ),
   PlanSymbolSpec(
     id: 'traffic_no_entry',
@@ -485,6 +541,7 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.traffic,
     icon: Icons.do_not_disturb_on_outlined,
     badgeColor: Color(0xffC23B26),
+    iconAsset: 'assets/arahin/symbols/traffic_no_entry.png',
   ),
   PlanSymbolSpec(
     id: 'traffic_bike',
@@ -492,15 +549,17 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.traffic,
     icon: Icons.directions_bike_rounded,
     badgeColor: Color(0xff185640),
+    iconAsset: 'assets/arahin/symbols/traffic_bike.png',
   ),
 
-  // 7. Logo Penting & Keselamatan
+  // 7. Logo Penting & Keselamatan (eksternal SVG)
   PlanSymbolSpec(
     id: 'medical',
     label: 'P3K / Medis',
     category: SymbolCategory.safety,
     icon: Icons.medical_services_outlined,
     badgeColor: Color(0xffBE123C),
+    iconAsset: 'assets/arahin/symbols/medical.png',
   ),
   PlanSymbolSpec(
     id: 'fire_ext',
@@ -508,6 +567,7 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.safety,
     icon: Icons.fire_extinguisher_outlined,
     badgeColor: Color(0xffC23B26),
+    iconAsset: 'assets/arahin/symbols/fire_ext.png',
   ),
   PlanSymbolSpec(
     id: 'exit_sign',
@@ -515,6 +575,7 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.safety,
     icon: Icons.exit_to_app_rounded,
     badgeColor: Color(0xff185640),
+    iconAsset: 'assets/arahin/symbols/exit_sign.png',
   ),
   PlanSymbolSpec(
     id: 'assembly_point',
@@ -522,6 +583,7 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.safety,
     icon: Icons.groups_outlined,
     badgeColor: Color(0xff15803D),
+    iconAsset: 'assets/arahin/symbols/assembly_point.png',
   ),
   PlanSymbolSpec(
     id: 'info_point',
@@ -529,6 +591,7 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.safety,
     icon: Icons.info_outline_rounded,
     badgeColor: Color(0xff1E60A8),
+    iconAsset: 'assets/arahin/symbols/info_point.png',
   ),
   PlanSymbolSpec(
     id: 'accessible',
@@ -536,6 +599,7 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.safety,
     icon: Icons.accessible_rounded,
     badgeColor: Color(0xff1E60A8),
+    iconAsset: 'assets/arahin/symbols/accessible.png',
   ),
   PlanSymbolSpec(
     id: 'wifi_zone',
@@ -543,15 +607,17 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.safety,
     icon: Icons.wifi_rounded,
     badgeColor: Color(0xff0F766E),
+    iconAsset: 'assets/arahin/symbols/wifi_zone.png',
   ),
 
-  // 8. Plang & Penanda Kampus
+  // 8. Plang & Penanda Kampus (eksternal SVG)
   PlanSymbolSpec(
     id: 'sign',
     label: 'Plang arah',
     category: SymbolCategory.sign,
     icon: Icons.signpost_outlined,
     badgeColor: Color(0xff185640),
+    iconAsset: 'assets/arahin/symbols/sign.png',
   ),
   PlanSymbolSpec(
     id: 'plang_building',
@@ -559,6 +625,7 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.sign,
     icon: Icons.apartment_rounded,
     badgeColor: Color(0xff334155),
+    iconAsset: 'assets/arahin/symbols/plang_building.png',
   ),
   PlanSymbolSpec(
     id: 'plang_park',
@@ -566,6 +633,7 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.sign,
     icon: Icons.nature_people_outlined,
     badgeColor: Color(0xff2E7D4F),
+    iconAsset: 'assets/arahin/symbols/plang_park.png',
   ),
   PlanSymbolSpec(
     id: 'plang_library',
@@ -573,6 +641,7 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.sign,
     icon: Icons.local_library_outlined,
     badgeColor: Color(0xff7C4D16),
+    iconAsset: 'assets/arahin/symbols/plang_library.png',
   ),
   PlanSymbolSpec(
     id: 'plang_mosque',
@@ -580,6 +649,7 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.sign,
     icon: Icons.mosque_outlined,
     badgeColor: Color(0xff1D6F52),
+    iconAsset: 'assets/arahin/symbols/plang_mosque.png',
   ),
   PlanSymbolSpec(
     id: 'plang_canteen',
@@ -587,6 +657,7 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.sign,
     icon: Icons.local_cafe_outlined,
     badgeColor: Color(0xffB45309),
+    iconAsset: 'assets/arahin/symbols/plang_canteen.png',
   ),
   PlanSymbolSpec(
     id: 'plang_north',
@@ -594,6 +665,7 @@ const planSymbols = <PlanSymbolSpec>[
     category: SymbolCategory.sign,
     icon: Icons.explore_outlined,
     badgeColor: Color(0xff132A22),
+    iconAsset: 'assets/arahin/symbols/plang_north.png',
   ),
 
   // 9. Teks
@@ -621,7 +693,23 @@ final Map<String, PlanSymbolSpec> planSymbolsById = {
 List<PlanSymbolSpec> symbolsForCategory(SymbolCategory category) =>
     planSymbols.where((s) => s.category == category).toList(growable: false);
 
+Size symbolDisplaySize(
+  String tool,
+  double baseSize, {
+  double wScale = 1.0,
+  double hScale = 1.0,
+}) {
+  final spec = planSymbolsById[tool];
+  if (spec == null) return Size(baseSize, baseSize);
+  final w = (baseSize * spec.widthFactor * wScale).clamp(16.0, 860.0);
+  final h = (baseSize * spec.heightFactor * hScale).clamp(10.0, 700.0);
+  return Size(w, h);
+}
+
 /// Renders any floor plan symbol on the editor canvas or preview thumbnail.
+/// Uses external open-source SVG assets (`flutter_svg`) for architectural
+/// fixtures, furniture, safety signs, and campus landmarks, and refined Warm
+/// Paper architectural CustomPainter for stretchable structural elements.
 class FloorSymbolWidget extends StatelessWidget {
   const FloorSymbolWidget({
     super.key,
@@ -644,15 +732,16 @@ class FloorSymbolWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     if (tool == 'text') {
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
         decoration: BoxDecoration(
-          color: const Color(0xEBFFFFFF),
+          color: const Color(0xF0FFFFFF),
           borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: const Color(0xffD8D1C4)),
         ),
         child: Text(
           label.isEmpty ? 'Teks' : label,
           style: TextStyle(
-            fontSize: (baseSize * 0.56).clamp(9.0, 42.0),
+            fontSize: (baseSize * 0.54).clamp(9.5, 42.0),
             fontWeight: FontWeight.w700,
             color: const Color(0xff132A22),
           ),
@@ -704,18 +793,59 @@ class FloorSymbolWidget extends StatelessWidget {
     }
 
     final spec = planSymbolsById[tool];
+    final dims = symbolDisplaySize(
+      tool,
+      baseSize,
+      wScale: wScale,
+      hScale: hScale,
+    );
+
     if (spec != null && spec.vector) {
-      final w = (baseSize * spec.widthFactor * wScale).clamp(14.0, 320.0);
-      final h = (baseSize * spec.heightFactor * hScale).clamp(8.0, 260.0);
       return SizedBox(
-        width: w,
-        height: h,
+        width: dims.width,
+        height: dims.height,
         child: CustomPaint(painter: _FloorVectorPainter(tool: spec.id)),
       );
     }
 
+    if (spec != null && spec.iconAsset != null) {
+      final isBadge = spec.badgeColor != null;
+      final bg = isBadge
+          ? spec.badgeColor!
+          : (spec.surfaceColor ?? const Color(0xffF7F6EE));
+      final fg = isBadge ? Colors.white : const Color(0xff1E3C32);
+      final borderColor = isBadge ? Colors.white : const Color(0xff84978C);
+      return Container(
+        width: dims.width,
+        height: dims.height,
+        padding: EdgeInsets.all(
+          (math.min(dims.width, dims.height) * 0.14).clamp(2.5, 10.0),
+        ),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(
+            (math.min(dims.width, dims.height) * 0.22).clamp(4.0, 14.0),
+          ),
+          border: Border.all(color: borderColor, width: isBadge ? 1.5 : 1.4),
+        ),
+        alignment: Alignment.center,
+        child: Image.asset(
+          spec.iconAsset!,
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.medium,
+          color: fg,
+          colorBlendMode: BlendMode.srcIn,
+          errorBuilder: (_, _, _) => Icon(
+            spec.icon,
+            size: math.min(dims.width, dims.height) * 0.62,
+            color: fg,
+          ),
+        ),
+      );
+    }
+
     final color = spec?.badgeColor ?? const Color(0xff185640);
-    final box = (baseSize * 1.05).clamp(18.0, 96.0);
+    final box = (baseSize * 1.05).clamp(18.0, 120.0);
     return Container(
       width: box,
       height: box,
@@ -743,40 +873,45 @@ class _FloorVectorPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
-    final wallStroke = (math.min(w, h) * 0.12).clamp(2.2, 6.0);
+    final wallStroke = (math.min(w, h) * 0.08).clamp(2.2, 5.2);
     final linePaint = Paint()
-      ..color = const Color(0xff1B342E)
+      ..color = const Color(0xff536D60)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = (math.min(w, h) * 0.08).clamp(1.5, 3.4)
+      ..strokeWidth = wallStroke
       ..strokeCap = StrokeCap.square
       ..strokeJoin = StrokeJoin.miter;
+    final innerWall = Paint()
+      ..color = const Color(0xff84978C)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = (wallStroke * 0.85).clamp(1.8, 4.0)
+      ..strokeCap = StrokeCap.square;
     final fillWall = Paint()
-      ..color = const Color(0xff223D36)
+      ..color = const Color(0xff536D60)
       ..style = PaintingStyle.fill;
     final roomFill = Paint()
-      ..color = const Color(0xffF6F3EC)
+      ..color = const Color(0xffE2EDE5)
       ..style = PaintingStyle.fill;
-    final accentFill = Paint()
-      ..color = const Color(0xffCFE5D9)
+    final corridorFill = Paint()
+      ..color = const Color(0xffF7F6EE)
       ..style = PaintingStyle.fill;
 
     switch (tool) {
       case 'wall':
         canvas.drawRRect(
           RRect.fromRectAndRadius(
-            Rect.fromLTWH(0, h * 0.2, w, h * 0.6),
-            const Radius.circular(1.5),
+            Rect.fromLTWH(0, h * 0.18, w, h * 0.64),
+            const Radius.circular(2),
           ),
           fillWall,
         );
       case 'wall_partition':
         final y = h * 0.5;
-        final dash = (w / 10).clamp(4.0, 10.0);
-        for (double x = 0; x < w; x += dash * 1.6) {
+        final dash = (w / 12).clamp(4.0, 12.0);
+        for (double x = 0; x < w; x += dash * 1.55) {
           canvas.drawLine(
             Offset(x, y),
             Offset(math.min(x + dash, w), y),
-            linePaint..strokeWidth = 2.4,
+            innerWall..strokeWidth = (h * 0.42).clamp(2.0, 4.5),
           );
         }
       case 'room_rect':
@@ -787,7 +922,7 @@ class _FloorVectorPainter extends CustomPainter {
           h - wallStroke,
         );
         canvas.drawRect(r, roomFill);
-        canvas.drawRect(r, linePaint..strokeWidth = wallStroke);
+        canvas.drawRect(r, innerWall..strokeWidth = wallStroke);
       case 'room_l':
         final path = Path()
           ..moveTo(wallStroke / 2, wallStroke / 2)
@@ -798,276 +933,113 @@ class _FloorVectorPainter extends CustomPainter {
           ..lineTo(wallStroke / 2, h - wallStroke / 2)
           ..close();
         canvas.drawPath(path, roomFill);
-        canvas.drawPath(path, linePaint..strokeWidth = wallStroke);
+        canvas.drawPath(path, innerWall..strokeWidth = wallStroke);
       case 'room_t':
         final path = Path()
           ..moveTo(wallStroke / 2, wallStroke / 2)
           ..lineTo(w - wallStroke / 2, wallStroke / 2)
-          ..lineTo(w - wallStroke / 2, h * 0.48)
-          ..lineTo(w * 0.7, h * 0.48)
-          ..lineTo(w * 0.7, h - wallStroke / 2)
-          ..lineTo(w * 0.3, h - wallStroke / 2)
-          ..lineTo(w * 0.3, h * 0.48)
-          ..lineTo(wallStroke / 2, h * 0.48)
+          ..lineTo(w - wallStroke / 2, h * 0.45)
+          ..lineTo(w * 0.68, h * 0.45)
+          ..lineTo(w * 0.68, h - wallStroke / 2)
+          ..lineTo(w * 0.32, h - wallStroke / 2)
+          ..lineTo(w * 0.32, h * 0.45)
+          ..lineTo(wallStroke / 2, h * 0.45)
           ..close();
         canvas.drawPath(path, roomFill);
-        canvas.drawPath(path, linePaint..strokeWidth = wallStroke);
+        canvas.drawPath(path, innerWall..strokeWidth = wallStroke);
       case 'pillar_square':
-        canvas.drawRect(Rect.fromLTWH(1, 1, w - 2, h - 2), fillWall);
+        final r = Rect.fromLTWH(2, 2, w - 4, h - 4);
+        canvas.drawRect(r, fillWall);
       case 'pillar_round':
-        canvas.drawCircle(Offset(w / 2, h / 2), math.min(w, h) * 0.44, fillWall);
-      case 'stairs_straight':
-        final rect = Rect.fromLTWH(1, 1, w - 2, h - 2);
-        canvas.drawRect(rect, roomFill);
-        canvas.drawRect(rect, linePaint);
-        const steps = 6;
-        for (var i = 1; i < steps; i++) {
-          final x = w * i / steps;
-          canvas.drawLine(Offset(x, 1), Offset(x, h - 1), linePaint);
-        }
-        canvas.drawLine(
-          Offset(w * 0.16, h * 0.5),
-          Offset(w * 0.84, h * 0.5),
-          linePaint..color = const Color(0xff185640),
+        canvas.drawCircle(
+          Offset(w / 2, h / 2),
+          math.min(w, h) * 0.44,
+          fillWall,
         );
-        canvas.drawLine(
-          Offset(w * 0.72, h * 0.3),
-          Offset(w * 0.84, h * 0.5),
-          linePaint,
-        );
-        canvas.drawLine(
-          Offset(w * 0.72, h * 0.7),
-          Offset(w * 0.84, h * 0.5),
-          linePaint,
-        );
-      case 'lift_box':
-        final rect = Rect.fromLTWH(1.5, 1.5, w - 3, h - 3);
-        canvas.drawRect(rect, accentFill);
-        canvas.drawRect(rect, linePaint..strokeWidth = 2.2);
-        canvas.drawLine(Offset(2, 2), Offset(w - 2, h - 2), linePaint);
-        canvas.drawLine(Offset(w - 2, 2), Offset(2, h - 2), linePaint);
-      case 'door':
-        final radius = math.min(w, h) * 0.85;
-        canvas.drawLine(
-          Offset(2, h - 2),
-          Offset(2, h - 2 - radius),
-          linePaint..strokeWidth = 2.6,
-        );
-        canvas.drawArc(
-          Rect.fromCircle(center: Offset(2, h - 2), radius: radius),
-          -math.pi / 2,
-          math.pi / 2,
-          false,
-          linePaint
-            ..strokeWidth = 1.6
-            ..color = const Color(0xff185640),
-        );
-      case 'door_double':
-        final r = math.min(w * 0.45, h * 0.82);
-        canvas.drawLine(
-          Offset(2, h - 2),
-          Offset(2, h - 2 - r),
-          linePaint..strokeWidth = 2.2,
-        );
-        canvas.drawLine(
-          Offset(w - 2, h - 2),
-          Offset(w - 2, h - 2 - r),
-          linePaint,
-        );
-        final arcPaint = linePaint
-          ..strokeWidth = 1.5
-          ..color = const Color(0xff185640);
-        canvas.drawArc(
-          Rect.fromCircle(center: Offset(2, h - 2), radius: r),
-          -math.pi / 2,
-          math.pi / 2,
-          false,
-          arcPaint,
-        );
-        canvas.drawArc(
-          Rect.fromCircle(center: Offset(w - 2, h - 2), radius: r),
-          -math.pi,
-          math.pi / 2,
-          false,
-          arcPaint,
-        );
-      case 'door_sliding':
-        canvas.drawLine(
-          Offset(2, h * 0.32),
-          Offset(w * 0.62, h * 0.32),
-          linePaint..strokeWidth = 2.4,
-        );
-        canvas.drawLine(
-          Offset(w * 0.38, h * 0.68),
-          Offset(w - 2, h * 0.68),
-          linePaint,
-        );
-      case 'door_revolving':
-        final c = Offset(w / 2, h / 2);
-        final r = math.min(w, h) * 0.44;
-        canvas.drawCircle(c, r, roomFill);
-        canvas.drawCircle(c, r, linePaint);
-        canvas.drawLine(Offset(c.dx - r * 0.7, c.dy - r * 0.7), Offset(c.dx + r * 0.7, c.dy + r * 0.7), linePaint);
-        canvas.drawLine(Offset(c.dx + r * 0.7, c.dy - r * 0.7), Offset(c.dx - r * 0.7, c.dy + r * 0.7), linePaint);
-      case 'window':
-      case 'window_wide':
-        final rect = Rect.fromLTWH(1, h * 0.18, w - 2, h * 0.64);
-        canvas.drawRect(rect, Paint()..color = const Color(0xffCFE8F8));
-        canvas.drawRect(rect, linePaint..strokeWidth = 1.6);
-        canvas.drawLine(Offset(1, h * 0.5), Offset(w - 1, h * 0.5), linePaint);
-      case 'toilet':
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(w * 0.16, 1, w * 0.68, h * 0.3),
-            const Radius.circular(3),
-          ),
-          roomFill,
-        );
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(w * 0.16, 1, w * 0.68, h * 0.3),
-            const Radius.circular(3),
-          ),
-          linePaint,
-        );
-        canvas.drawOval(
-          Rect.fromLTWH(w * 0.2, h * 0.32, w * 0.6, h * 0.64),
-          roomFill,
-        );
-        canvas.drawOval(
-          Rect.fromLTWH(w * 0.2, h * 0.32, w * 0.6, h * 0.64),
-          linePaint,
-        );
-      case 'sink':
-        final outer = RRect.fromRectAndRadius(
-          Rect.fromLTWH(1, 1, w - 2, h - 2),
-          const Radius.circular(5),
-        );
-        canvas.drawRRect(outer, roomFill);
-        canvas.drawRRect(outer, linePaint);
-        canvas.drawOval(
-          Rect.fromLTWH(w * 0.18, h * 0.2, w * 0.64, h * 0.6),
-          linePaint,
-        );
-      case 'shower':
-        final rect = Rect.fromLTWH(1, 1, w - 2, h - 2);
-        canvas.drawRect(rect, roomFill);
-        canvas.drawRect(rect, linePaint);
-        canvas.drawCircle(Offset(w * 0.28, h * 0.28), math.min(w, h) * 0.12, linePaint);
-        canvas.drawLine(Offset(w * 0.38, h * 0.38), Offset(w * 0.78, h * 0.78), linePaint);
-      case 'kitchen':
-        final rect = Rect.fromLTWH(1, 1, w - 2, h - 2);
-        canvas.drawRect(rect, roomFill);
-        canvas.drawRect(rect, linePaint);
-        final r = math.min(w, h) * 0.17;
-        for (final pos in [
-          Offset(w * 0.3, h * 0.34),
-          Offset(w * 0.7, h * 0.34),
-          Offset(w * 0.3, h * 0.68),
-          Offset(w * 0.7, h * 0.68),
-        ]) {
-          canvas.drawCircle(pos, r, linePaint);
-        }
-      case 'fridge':
-        final rect = Rect.fromLTWH(1, 1, w - 2, h - 2);
-        canvas.drawRect(rect, roomFill);
-        canvas.drawRect(rect, linePaint);
-        canvas.drawLine(Offset(1, h * 0.38), Offset(w - 1, h * 0.38), linePaint);
-      case 'furniture':
-        final rect = RRect.fromRectAndRadius(
-          Rect.fromLTWH(1, 1, w - 2, h - 2),
-          const Radius.circular(4),
-        );
-        canvas.drawRRect(rect, Paint()..color = const Color(0xffEFE5D5));
-        canvas.drawRRect(rect, linePaint);
-      case 'meeting_table':
-        final r = RRect.fromRectAndRadius(
-          Rect.fromLTWH(w * 0.14, h * 0.16, w * 0.72, h * 0.68),
-          Radius.circular(h * 0.34),
-        );
-        canvas.drawRRect(r, Paint()..color = const Color(0xffEFE5D5));
-        canvas.drawRRect(r, linePaint);
-        for (final x in [0.28, 0.5, 0.72]) {
-          canvas.drawCircle(Offset(w * x, h * 0.08), 3, fillWall);
-          canvas.drawCircle(Offset(w * x, h * 0.92), 3, fillWall);
-        }
-      case 'chair':
-        final r = RRect.fromRectAndRadius(
-          Rect.fromLTWH(w * 0.15, h * 0.2, w * 0.7, h * 0.65),
-          const Radius.circular(4),
-        );
-        canvas.drawRRect(r, Paint()..color = const Color(0xffEFE5D5));
-        canvas.drawRRect(r, linePaint);
-        canvas.drawLine(
-          Offset(w * 0.18, h * 0.15),
-          Offset(w * 0.82, h * 0.15),
-          linePaint..strokeWidth = 3,
-        );
-      case 'sofa':
-        final base = RRect.fromRectAndRadius(
-          Rect.fromLTWH(1, h * 0.15, w - 2, h * 0.8),
-          const Radius.circular(6),
-        );
-        canvas.drawRRect(base, Paint()..color = const Color(0xffE5EADF));
-        canvas.drawRRect(base, linePaint);
-        canvas.drawLine(Offset(w * 0.35, h * 0.35), Offset(w * 0.35, h * 0.95), linePaint);
-        canvas.drawLine(Offset(w * 0.65, h * 0.35), Offset(w * 0.65, h * 0.95), linePaint);
-        canvas.drawRect(Rect.fromLTWH(1, h * 0.15, w - 2, h * 0.22), linePaint);
-      case 'cabinet':
-        final rect = Rect.fromLTWH(1, 1, w - 2, h - 2);
-        canvas.drawRect(rect, Paint()..color = const Color(0xffEFE5D5));
-        canvas.drawRect(rect, linePaint);
-        canvas.drawLine(Offset(1, 1), Offset(w - 1, h - 1), linePaint);
-      case 'whiteboard':
-        final rect = Rect.fromLTWH(1, h * 0.2, w - 2, h * 0.6);
-        canvas.drawRect(rect, Paint()..color = Colors.white);
-        canvas.drawRect(rect, linePaint..strokeWidth = 2.2);
       case 'road':
-        canvas.drawRect(
-          Rect.fromLTWH(0, h * 0.08, w, h * 0.84),
-          Paint()..color = const Color(0xffCBD5E1),
+        final r = Rect.fromLTWH(0, 0, w, h);
+        canvas.drawRect(r, corridorFill);
+        canvas.drawLine(Offset(0, 1.2), Offset(w, 1.2), innerWall..strokeWidth = 1.6);
+        canvas.drawLine(
+          Offset(0, h - 1.2),
+          Offset(w, h - 1.2),
+          innerWall..strokeWidth = 1.6,
         );
-        final dashPaint = Paint()
-          ..color = Colors.white
-          ..strokeWidth = 2;
-        for (double x = 4; x < w - 4; x += 14) {
-          canvas.drawLine(Offset(x, h * 0.5), Offset(math.min(x + 7, w - 4), h * 0.5), dashPaint);
+        final dash = (w / 10).clamp(6.0, 14.0);
+        final guide = Paint()
+          ..color = const Color(0xffC3BCAB)
+          ..strokeWidth = 1.4;
+        for (double x = 4; x < w - 4; x += dash * 1.8) {
+          canvas.drawLine(
+            Offset(x, h * 0.5),
+            Offset(math.min(x + dash, w - 4), h * 0.5),
+            guide,
+          );
         }
       case 'road_turn':
-        final roadPaint = Paint()..color = const Color(0xffCBD5E1);
-        canvas.drawRect(Rect.fromLTWH(0, h * 0.25, w * 0.75, h * 0.5), roadPaint);
-        canvas.drawRect(Rect.fromLTWH(w * 0.25, h * 0.25, w * 0.5, h * 0.75), roadPaint);
+        final path = Path()
+          ..moveTo(0, h * 0.32)
+          ..lineTo(w * 0.68, h * 0.32)
+          ..lineTo(w * 0.68, h)
+          ..lineTo(w * 0.32, h)
+          ..lineTo(w * 0.32, h * 0.68)
+          ..lineTo(0, h * 0.68)
+          ..close();
+        canvas.drawPath(path, corridorFill);
+        canvas.drawPath(path, innerWall..strokeWidth = 1.8);
       case 'road_t':
-        final roadPaint = Paint()..color = const Color(0xffCBD5E1);
-        canvas.drawRect(Rect.fromLTWH(0, h * 0.15, w, h * 0.45), roadPaint);
-        canvas.drawRect(Rect.fromLTWH(w * 0.28, h * 0.15, w * 0.44, h * 0.85), roadPaint);
+        final path = Path()
+          ..moveTo(0, h * 0.25)
+          ..lineTo(w, h * 0.25)
+          ..lineTo(w, h * 0.58)
+          ..lineTo(w * 0.66, h * 0.58)
+          ..lineTo(w * 0.66, h)
+          ..lineTo(w * 0.34, h)
+          ..lineTo(w * 0.34, h * 0.58)
+          ..lineTo(0, h * 0.58)
+          ..close();
+        canvas.drawPath(path, corridorFill);
+        canvas.drawPath(path, innerWall..strokeWidth = 1.8);
       case 'road_cross':
-        final roadPaint = Paint()..color = const Color(0xffCBD5E1);
-        canvas.drawRect(Rect.fromLTWH(0, h * 0.28, w, h * 0.44), roadPaint);
-        canvas.drawRect(Rect.fromLTWH(w * 0.28, 0, w * 0.44, h), roadPaint);
+        final path = Path()
+          ..moveTo(w * 0.34, 0)
+          ..lineTo(w * 0.66, 0)
+          ..lineTo(w * 0.66, h * 0.34)
+          ..lineTo(w, h * 0.34)
+          ..lineTo(w, h * 0.66)
+          ..lineTo(w * 0.66, h * 0.66)
+          ..lineTo(w * 0.66, h)
+          ..lineTo(w * 0.34, h)
+          ..lineTo(w * 0.34, h * 0.66)
+          ..lineTo(0, h * 0.66)
+          ..lineTo(0, h * 0.34)
+          ..lineTo(w * 0.34, h * 0.34)
+          ..close();
+        canvas.drawPath(path, corridorFill);
+        canvas.drawPath(path, innerWall..strokeWidth = 1.8);
       case 'zebra_cross':
-        canvas.drawRect(
-          Rect.fromLTWH(0, 0, w, h),
-          Paint()..color = const Color(0xff94A3B8),
-        );
-        final stripe = Paint()..color = Colors.white;
+        canvas.drawRect(Rect.fromLTWH(0, 0, w, h), corridorFill);
+        final stripe = Paint()..color = const Color(0xff536D60);
         const stripes = 5;
+        final sh = h / (stripes * 2 - 1);
         for (var i = 0; i < stripes; i++) {
-          final y = h * (i + 0.18) / stripes;
-          canvas.drawRect(Rect.fromLTWH(3, y, w - 6, h * 0.11), stripe);
+          canvas.drawRect(Rect.fromLTWH(w * 0.1, i * sh * 2, w * 0.8, sh), stripe);
         }
       case 'traffic_arrow':
-        final p = Paint()
+        final arrow = Paint()
           ..color = const Color(0xff185640)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 3
+          ..strokeWidth = (h * 0.22).clamp(2.2, 5.0)
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round;
-        canvas.drawLine(Offset(4, h * 0.5), Offset(w - 6, h * 0.5), p);
-        canvas.drawLine(Offset(w * 0.65, h * 0.2), Offset(w - 6, h * 0.5), p);
-        canvas.drawLine(Offset(w * 0.65, h * 0.8), Offset(w - 6, h * 0.5), p);
+        canvas.drawLine(Offset(w * 0.08, h * 0.5), Offset(w * 0.88, h * 0.5), arrow);
+        final head = Path()
+          ..moveTo(w * 0.62, h * 0.18)
+          ..lineTo(w * 0.9, h * 0.5)
+          ..lineTo(w * 0.62, h * 0.82);
+        canvas.drawPath(head, arrow);
       default:
-        canvas.drawRect(Rect.fromLTWH(1, 1, w - 2, h - 2), linePaint);
+        canvas.drawRect(Rect.fromLTWH(2, 2, w - 4, h - 4), linePaint);
     }
   }
 

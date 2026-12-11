@@ -28,10 +28,16 @@ class _ProfilePhotoState extends State<ProfilePhoto> {
     load();
   }
 
+  static bool _looksLikeImage(Uint8List b) =>
+      b.length >= 8 &&
+      ((b[0] == 137 && b[1] == 80 && b[2] == 78 && b[3] == 71) ||
+          (b[0] == 0xFF && b[1] == 0xD8) ||
+          (b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46));
+
   Future<void> load() async {
     try {
       final bytes = await bucket.download(path);
-      if (mounted) setState(() => photo = bytes);
+      if (mounted && _looksLikeImage(bytes)) setState(() => photo = bytes);
     } on StorageException catch (e) {
       if (e.statusCode != '404' &&
           e.error != 'not_found' &&

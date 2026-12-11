@@ -9,11 +9,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'brand.dart';
+import 'building_footprint.dart';
 import 'campus.dart';
 import 'catalog.dart';
 import 'plan_ai_standardizer.dart';
 import 'plan_alignment.dart';
+import 'plan_drafts.dart';
 import 'plan_symbols.dart';
+import 'plan_templates.dart';
+
+enum _EditorMode { select, edit, add }
+
+enum _DockTab { symbols, edit, recommend, background }
 
 class PlanDraftBundle {
   const PlanDraftBundle({
@@ -34,51 +41,120 @@ class PlanEditor extends StatefulWidget {
     required this.pin,
     this.row,
     this.draftMode = false,
+    this.canPublish = true,
     this.aiStandardizer,
+    this.footprintService,
   });
 
-  final SupabaseClient client;
+  final SupabaseClient? client;
   final BuildingPin pin;
   final Json? row;
 
   /// When true (during initial building claim), returns a [PlanDraftBundle]
   /// instead of writing directly to `public.indoor_plans`.
   final bool draftMode;
+
+  /// When false (manager claim not yet approved or offline), saves to
+  /// [PlanLocalDraftStore] and lets the user keep working safely in draft mode.
+  final bool canPublish;
   final PlanAiStandardizer? aiStandardizer;
+  final BuildingFootprintService? footprintService;
 
   @override
   State<PlanEditor> createState() => _PlanEditorState();
 }
 
 class _PlanEditorState extends State<PlanEditor> {
-  late final Json doc = widget.row?['document'] ?? {};
+  late final Json doc = (widget.row?['document'] as Json?) ?? {};
   late List<Map<String, dynamic>> elements = [
     for (final e in doc['elements'] ?? []) Map<String, dynamic>.from(e),
   ];
+  late List<CorridorSegment> corridors = CorridorSegment.parseList(
+    doc['corridors'],
+  );
   final List<List<Map<String, dynamic>>> _undoStack = [];
   final List<List<Map<String, dynamic>>> _redoStack = [];
 
-  late final name = TextEditingController(text: widget.row?['name'] ?? '');
-  late final floor = TextEditingController(
-    text: widget.row?['floor_number']?.toString() ?? '',
+  late final TextEditingController name = TextEditingController(
+    text:
+        (widget.row?['name'] as String?) ??
+        '${widget.pin.name} · Lantai ${widget.row?['floor_number'] ?? 1}',
   );
-  final symbolSearch = TextEditingController();
+  late final TextEditingController floor = TextEditingController(
+    text: (widget.row?['floor_number'] ?? 1).toString(),
+  );
+  final TextEditingController symbolSearch = TextEditingController();
 
   late Uint8List? base = doc['base'] == null ? null : base64Decode(doc['base']);
-  late Json? alignment = doc['alignment'];
-  final capture = GlobalKey(), surface = GlobalKey();
+  late Json? alignment = doc['alignment'] as Json?;
+  BuildingFootprint? footprint;
+  bool loadingFootprint = true;
 
-  int? selected;
+  final capture = GlobalKey();
+  final surface = GlobalKey();
+
+  /// Stable element-ID multi-selection set (supports single & batch actions).
+  final Set<String> selectedIds = <String>{};
+  _EditorMode mode = _EditorMode.select;
+  _DockTab dockTab = _DockTab.symbols;
   SymbolCategory activeCategory = SymbolCategory.wall;
   String tool = 'wall';
   String query = '';
-  bool showGrid = true, snapGrid = true;
+  bool showGrid = true, snapGrid = true, showPins = true;
   double baseOpacity = 0.45;
   bool busy = false, rendering = false, hidePins = false;
   String? message;
 
+  // Marquee multi-select rectangle in canvas local coordinates
+  Offset? _marqueeStart;
+  Offset? _marqueeCurrent;
+
   PlanAiStandardizer get standardizer =>
       widget.aiStandardizer ?? PlanAiStandardizer(client: widget.client);
+
+  BuildingFootprintService get _fpService =>
+      widget.footprintService ?? BuildingFootprintService();
+
+  bool get _hasExistingCloudRow =>
+      widget.row != null &&
+      widget.row!['revision'] != null &&
+      widget.row!['local_draft'] != true &&
+      widget.row!['from_implemented'] != true;
+
+  @override
+  void initState() {
+    super.initState();
+    footprint = BuildingFootprint.fromDocumentMeta(doc);
+    _loadBuildingFootprint();
+  }
+
+  Future<void> _loadBuildingFootprint() async {
+    try {
+      final resolved = await _fpService.resolve(
+        buildingId: widget.pin.id,
+        center: widget.pin.center,
+        buildingName: widget.pin.name,
+      );
+      if (!mounted) return;
+      setState(() {
+        // Keep saved footprint if row already has verified alignment; otherwise adopt OSM footprint.
+        footprint ??= resolved;
+        alignment ??= resolved.toAlignmentJson();
+        loadingFootprint = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          footprint ??= BuildingFootprint.fallback(
+            widget.pin.center,
+            buildingName: widget.pin.name,
+          );
+          alignment ??= footprint!.toAlignmentJson();
+          loadingFootprint = false;
+        });
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -94,7 +170,7 @@ class _PlanEditorState extends State<PlanEditor> {
 
   void _recordUndo() {
     _undoStack.add(_snapshot());
-    if (_undoStack.length > 30) _undoStack.removeAt(0);
+    if (_undoStack.length > 35) _undoStack.removeAt(0);
     _redoStack.clear();
   }
 
@@ -103,7 +179,7 @@ class _PlanEditorState extends State<PlanEditor> {
     _redoStack.add(_snapshot());
     setState(() {
       elements = _undoStack.removeLast();
-      selected = null;
+      selectedIds.clear();
     });
   }
 
@@ -112,12 +188,186 @@ class _PlanEditorState extends State<PlanEditor> {
     _undoStack.add(_snapshot());
     setState(() {
       elements = _redoStack.removeLast();
-      selected = null;
+      selectedIds.clear();
     });
   }
 
-  double _snapCoord(double value) =>
-      snapGrid ? ((value * 40).round() / 40).clamp(0.02, 0.98) : value.clamp(0.01, 0.99);
+  double _snapCoord(double value) => snapGrid
+      ? ((value * 40).round() / 40).clamp(0.02, 0.98)
+      : value.clamp(0.01, 0.99);
+
+  Map<String, dynamic>? get _singleSelected {
+    if (selectedIds.length != 1) return null;
+    final id = selectedIds.first;
+    for (final e in elements) {
+      if (e['id'] == id) return e;
+    }
+    return null;
+  }
+
+  List<Map<String, dynamic>> get _selectedElements => [
+    for (final e in elements)
+      if (selectedIds.contains(e['id'])) e,
+  ];
+
+  void _toggleSelect(String id, {bool additive = false}) {
+    setState(() {
+      if (additive || mode == _EditorMode.select && selectedIds.length > 1) {
+        if (!selectedIds.remove(id)) selectedIds.add(id);
+      } else if (selectedIds.length == 1 && selectedIds.contains(id)) {
+        // Keep selected for quick editing; user taps empty canvas to clear.
+      } else {
+        selectedIds
+          ..clear()
+          ..add(id);
+      }
+    });
+  }
+
+  void _selectAll() {
+    setState(() {
+      selectedIds
+        ..clear()
+        ..addAll(elements.map((e) => e['id'] as String));
+      mode = _EditorMode.select;
+    });
+  }
+
+  void _deleteSelected() {
+    if (selectedIds.isEmpty) return;
+    _recordUndo();
+    setState(() {
+      elements.removeWhere((e) => selectedIds.contains(e['id']));
+      selectedIds.clear();
+    });
+  }
+
+  void _duplicateSelected() {
+    final chosen = _selectedElements;
+    if (chosen.isEmpty) return;
+    if (elements.length + chosen.length > 250) {
+      setState(() => message = 'Maksimal 250 elemen per lantai.');
+      return;
+    }
+    _recordUndo();
+    final newIds = <String>{};
+    var seq = 0;
+    setState(() {
+      for (final e in chosen) {
+        seq++;
+        final newId = '${DateTime.now().microsecondsSinceEpoch}_dup_$seq';
+        final copy = Map<String, dynamic>.from(e)
+          ..['id'] = newId
+          ..['x'] = ((e['x'] as num).toDouble() + 0.04).clamp(0.02, 0.98)
+          ..['y'] = ((e['y'] as num).toDouble() + 0.04).clamp(0.02, 0.98);
+        elements.add(copy);
+        newIds.add(newId);
+      }
+      selectedIds
+        ..clear()
+        ..addAll(newIds);
+    });
+  }
+
+  void _rotateSelected(double deltaDeg) {
+    final chosen = _selectedElements;
+    if (chosen.isEmpty) return;
+    _recordUndo();
+    setState(() {
+      for (final e in chosen) {
+        e['angle'] =
+            ((((e['angle'] as num?)?.toDouble() ?? 0.0) + deltaDeg) % 360 +
+                360) %
+            360;
+      }
+    });
+  }
+
+  void _rotateWholePlan90Cw() {
+    if (elements.isEmpty) return;
+    _recordUndo();
+    setState(() {
+      for (final e in elements) {
+        final rot = BuildingFootprint.rotateUvCw(
+          (e['x'] as num).toDouble(),
+          (e['y'] as num).toDouble(),
+          90,
+        );
+        e['x'] = double.parse(rot.u.toStringAsFixed(4));
+        e['y'] = double.parse(rot.v.toStringAsFixed(4));
+        e['angle'] = (((e['angle'] as num?)?.toDouble() ?? 0.0) + 90) % 360;
+      }
+      message = 'Seluruh elemen diputar 90° searah jarum jam.';
+    });
+  }
+
+  void _fitElementsToFootprint() {
+    final fp = footprint;
+    if (fp == null || elements.isEmpty) return;
+    _recordUndo();
+    setState(() {
+      for (final e in elements) {
+        final clamped = fp.clampToFootprint(
+          (e['x'] as num).toDouble(),
+          (e['y'] as num).toDouble(),
+          inset: 0.045,
+        );
+        e['x'] = double.parse(clamped.u.toStringAsFixed(4));
+        e['y'] = double.parse(clamped.v.toStringAsFixed(4));
+      }
+      alignment = fp.toAlignmentJson();
+      message =
+          'Elemen dan sudut peta diselaraskan ke siluet gedung (${fp.widthM.round()}m x ${fp.lengthM.round()}m).';
+    });
+  }
+
+  Future<void> _editMetaDialog() async {
+    var draftName = name.text;
+    var draftFloor = floor.text;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Info lantai denah'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              initialValue: draftName,
+              maxLength: 80,
+              decoration: const InputDecoration(labelText: 'Nama berkas denah'),
+              onChanged: (v) => draftName = v,
+            ),
+            const SizedBox(height: 8),
+            TextFormField(
+              initialValue: draftFloor,
+              enabled: !_hasExistingCloudRow,
+              keyboardType: const TextInputType.numberWithOptions(signed: true),
+              decoration: const InputDecoration(
+                labelText: 'Nomor lantai (-20 s.d. 300)',
+              ),
+              onChanged: (v) => draftFloor = v,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      setState(() {
+        name.text = draftName.trim();
+        if (!_hasExistingCloudRow) floor.text = draftFloor.trim();
+      });
+    }
+  }
 
   Future<({String label, String? roomKind})?> _labelDialog({
     required String kind,
@@ -144,7 +394,7 @@ class _PlanEditorState extends State<PlanEditor> {
                   autofocus: true,
                   decoration: InputDecoration(
                     labelText: kind == 'pin'
-                        ? 'Nama ruang (mis. Kelas 704, Lift Timur)'
+                        ? 'Nama ruang (mis. Kelas 704, Ruang Dosen 1001)'
                         : 'Isi teks label',
                   ),
                   onChanged: (v) => text = v,
@@ -212,21 +462,30 @@ class _PlanEditorState extends State<PlanEditor> {
     } else {
       label = planSymbolsById[kind]?.label ?? kind;
     }
+    final rawU = _snapCoord(local.dx / size.width);
+    final rawV = _snapCoord(local.dy / size.height);
+    final pt = footprint != null && footprint!.isNonRectangular
+        ? footprint!.clampToFootprint(rawU, rawV, inset: 0.03)
+        : (u: rawU, v: rawV);
+    final id = DateTime.now().microsecondsSinceEpoch.toString();
     _recordUndo();
     setState(() {
       elements.add({
-        'id': DateTime.now().microsecondsSinceEpoch.toString(),
+        'id': id,
         'tool': kind,
         'label': label,
-        'x': _snapCoord(local.dx / size.width),
-        'y': _snapCoord(local.dy / size.height),
+        'x': pt.u,
+        'y': pt.v,
         'scale': 1.0,
         'wScale': 1.0,
         'hScale': 1.0,
         'angle': 0.0,
         'roomKind': ?roomKind,
       });
-      selected = elements.length - 1;
+      selectedIds
+        ..clear()
+        ..add(id);
+      mode = _EditorMode.edit;
       message = null;
     });
   }
@@ -236,12 +495,12 @@ class _PlanEditorState extends State<PlanEditor> {
       source: ImageSource.gallery,
       maxWidth: 1280,
       maxHeight: 1280,
-      imageQuality: 82,
+      imageQuality: 84,
       requestFullMetadata: false,
     );
     if (file == null) return null;
-    if (await file.length() > 1500000) {
-      throw const FormatException('Pilih gambar di bawah 1,5 MB.');
+    if (await file.length() > 2500000) {
+      throw const FormatException('Pilih gambar di bawah 2,5 MB.');
     }
     final bytes = await file.readAsBytes();
     final codec = await ui.instantiateImageCodec(
@@ -258,52 +517,191 @@ class _PlanEditorState extends State<PlanEditor> {
     return bytes;
   }
 
+  /// Crops and rotates an uploaded floor plan photo to match [cropBox] and
+  /// [rotationCwDeg] so the background trace aligns 1:1 with generated vectors.
+  Future<Uint8List> _rectifyTraceImage(
+    Uint8List sourceBytes, {
+    PlanCropBox? cropBox,
+    int rotationCwDeg = 0,
+  }) async {
+    if (cropBox == null && rotationCwDeg == 0) return sourceBytes;
+    final codec = await ui.instantiateImageCodec(sourceBytes);
+    ui.Image? srcImg;
+    try {
+      final frame = await codec.getNextFrame();
+      srcImg = frame.image;
+      final sw = srcImg.width.toDouble();
+      final sh = srcImg.height.toDouble();
+      final srcRect = cropBox == null
+          ? Rect.fromLTWH(0, 0, sw, sh)
+          : Rect.fromLTRB(
+              cropBox.xMin * sw,
+              cropBox.yMin * sh,
+              cropBox.xMax * sw,
+              cropBox.yMax * sh,
+            );
+      final swap = rotationCwDeg == 90 || rotationCwDeg == 270;
+      final outW = (swap ? srcRect.height : srcRect.width).round().clamp(64, 960);
+      final outH = (swap ? srcRect.width : srcRect.height).round().clamp(64, 960);
+
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.translate(outW / 2, outH / 2);
+      canvas.rotate(rotationCwDeg * math.pi / 180.0);
+      final drawW = swap ? outH.toDouble() : outW.toDouble();
+      final drawH = swap ? outW.toDouble() : outH.toDouble();
+      canvas.drawImageRect(
+        srcImg,
+        srcRect,
+        Rect.fromCenter(center: Offset.zero, width: drawW, height: drawH),
+        Paint()..filterQuality = FilterQuality.high,
+      );
+      final pic = recorder.endRecording();
+      final outImg = await pic.toImage(outW, outH);
+      try {
+        final bd = await outImg.toByteData(format: ui.ImageByteFormat.png);
+        return bd?.buffer.asUint8List() ?? sourceBytes;
+      } finally {
+        outImg.dispose();
+        pic.dispose();
+      }
+    } catch (_) {
+      return sourceBytes;
+    } finally {
+      srcImg?.dispose();
+      codec.dispose();
+    }
+  }
+
   Future<void> uploadTraceOnly() async {
     final bytes = await _pickFloorImage();
     if (bytes == null || !mounted) return;
     setState(() {
       base = bytes;
       baseOpacity = 0.65;
-      message = 'Gambar dipasang sebagai latar trace. Susun simbol di atasnya.';
+      message = 'Gambar dipasang sebagai latar trace. Tarik simbol di atasnya.';
     });
   }
 
   Future<void> uploadAndStandardizeAi() async {
     final bytes = await _pickFloorImage();
     if (bytes == null || !mounted) return;
-    // Keep image as faint reference trace while AI converts it to standard vectors.
+    final fp = footprint;
     setState(() {
       base = bytes;
       baseOpacity = 0.28;
-      message = 'Gemini sedang merapikan struktur denah ke standar ARAHIN...';
+      message =
+          'AI sedang memotong bingkai, membaca kompas, dan menyelaraskan denah ke gedung...';
     });
     try {
-      final result = await standardizer.standardize(imageBytes: bytes);
+      final result = await standardizer.standardize(
+        imageBytes: bytes,
+        footprint: fp,
+      );
+      final rectifiedBase = await _rectifyTraceImage(
+        bytes,
+        cropBox: result.cropBox,
+        rotationCwDeg: result.appliedRotationCwDeg,
+      );
       if (!mounted) return;
       _recordUndo();
       setState(() {
+        base = rectifiedBase;
+        baseOpacity = 0.22;
         elements = result.elements;
-        selected = null;
-        if (name.text.trim().isEmpty && result.suggestedFloorName != null) {
+        if (result.corridors.isNotEmpty) corridors = result.corridors;
+        selectedIds.clear();
+        if (fp != null) alignment ??= fp.toAlignmentJson();
+        if (result.suggestedFloorName != null && name.text.trim().isEmpty) {
           name.text = result.suggestedFloorName!;
         }
+        if (result.detectedFloorNumber != null && !_hasExistingCloudRow) {
+          floor.text = result.detectedFloorNumber.toString();
+        }
+        final rotNote = result.appliedRotationCwDeg == 0
+            ? ''
+            : ' (diputar otomatis ${result.appliedRotationCwDeg}° mengikuti orientasi peta)';
         message =
-            'AI selesai merapikan ${result.elements.length} elemen standar. Periksa lalu sesuaikan sebelum render.';
+            'AI selesai menghasilkan ${result.elements.length} elemen sesuai bentuk gedung$rotNote. Silakan periksa atau sesuaikan.';
       });
     } on PlanAiException catch (e) {
       if (mounted) {
         setState(() {
-          baseOpacity = 0.6;
+          baseOpacity = 0.58;
           message = e.message;
         });
       }
     }
   }
 
+  Future<void> generateRecommendedPlan({String? templateId}) async {
+    final fp =
+        footprint ??
+        BuildingFootprint.fallback(
+          widget.pin.center,
+          buildingName: widget.pin.name,
+        );
+    final floorNum = int.tryParse(floor.text.trim()) ?? 1;
+    setState(() {
+      message =
+          'Menyusun rekomendasi denah mengikuti bentuk gedung ${widget.pin.name} (${fp.widthM.round()}m x ${fp.lengthM.round()}m)...';
+    });
+    final result = await standardizer.recommendForFootprint(
+      footprint: fp,
+      buildingName: widget.pin.name,
+      floorNumber: floorNum,
+      templateId: templateId,
+    );
+    if (!mounted) return;
+    _recordUndo();
+    setState(() {
+      elements = result.elements;
+      if (result.corridors.isNotEmpty) corridors = result.corridors;
+      alignment = fp.toAlignmentJson();
+      selectedIds.clear();
+      if (result.suggestedFloorName != null) {
+        name.text = result.suggestedFloorName!;
+      }
+      message = result.source == 'template_offline'
+          ? 'Template ${fp.shapeLabel} diterapkan (${result.elements.length} elemen, mode offline).'
+          : 'Rekomendasi AI selesai (${result.elements.length} elemen menyesuaikan bentuk ${fp.shapeLabel}).';
+    });
+  }
+
+  void applyTemplateOffline(String templateId) {
+    final fp =
+        footprint ??
+        BuildingFootprint.fallback(
+          widget.pin.center,
+          buildingName: widget.pin.name,
+        );
+    final floorNum = int.tryParse(floor.text.trim()) ?? 1;
+    final generated = PlanTemplateGenerator.generate(
+      templateId: templateId,
+      footprint: fp,
+      floorNumber: floorNum,
+      buildingName: widget.pin.name,
+    );
+    _recordUndo();
+    setState(() {
+      elements = generated.elements;
+      corridors = generated.corridors;
+      alignment = fp.toAlignmentJson();
+      selectedIds.clear();
+      name.text = generated.suggestedName;
+      message =
+          'Template dipasang mengikuti bentuk gedung (${fp.widthM.round()}m x ${fp.lengthM.round()}m).';
+    });
+  }
+
   Future<Uint8List> render() async {
     final boundary =
         capture.currentContext!.findRenderObject() as RenderRepaintBoundary;
-    final image = await boundary.toImage(pixelRatio: 960 / boundary.size.width);
+    final pixelRatio = (960 / math.max(1.0, boundary.size.width)).clamp(
+      1.5,
+      4.0,
+    );
+    final image = await boundary.toImage(pixelRatio: pixelRatio);
     try {
       return (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer
           .asUint8List();
@@ -327,7 +725,7 @@ class _PlanEditorState extends State<PlanEditor> {
         setState(
           () => message = e.code == '23505'
               ? 'Nomor lantai sudah dipakai. Buka lantai tersebut untuk mengedit.'
-              : 'Denah belum terbit. Periksa migrasi dan persetujuan klaim gedung.',
+              : 'Denah belum terbit di server. Kamu tetap dapat menyimpannya sebagai draf lokal.',
         );
       }
     } catch (_) {
@@ -348,6 +746,51 @@ class _PlanEditorState extends State<PlanEditor> {
     }
   }
 
+  Json _buildDocumentPayload(Uint8List backgroundPng) {
+    final fp = footprint;
+    return {
+      'elements': elements,
+      'base': base == null ? null : base64Encode(base!),
+      'preview': base64Encode(backgroundPng),
+      'alignment': alignment ?? fp?.toAlignmentJson(),
+      if (fp != null) 'widthM': double.parse(fp.widthM.toStringAsFixed(2)),
+      if (fp != null) 'lengthM': double.parse(fp.lengthM.toStringAsFixed(2)),
+      if (fp != null) 'footprint': fp.toDocumentMeta(),
+      if (corridors.isNotEmpty)
+        'corridors': [for (final c in corridors) c.toJson()],
+    };
+  }
+
+  Future<void> saveLocalDraftOnly() async {
+    final title = name.text.trim();
+    final number = int.tryParse(floor.text.trim());
+    if (title.isEmpty || number == null || number < -20 || number > 300) {
+      throw const FormatException(
+        'Isi nama denah dan nomor lantai antara -20 dan 300.',
+      );
+    }
+    setState(() {
+      selectedIds.clear();
+      rendering = true;
+      hidePins = true;
+    });
+    await WidgetsBinding.instance.endOfFrame;
+    await WidgetsBinding.instance.endOfFrame;
+    final backgroundPng = await render();
+    final document = _buildDocumentPayload(backgroundPng);
+    await PlanLocalDraftStore.saveDraft(
+      buildingId: widget.pin.id,
+      floorNumber: number,
+      name: title,
+      document: document,
+    );
+    if (!mounted) return;
+    setState(() {
+      message =
+          'Draf lokal Lantai $number tersimpan di perangkat. Kamu bisa lanjut mengedit atau menerbitkannya nanti.';
+    });
+  }
+
   Future<void> preview() async {
     final title = name.text.trim(), number = int.tryParse(floor.text.trim());
     if (title.isEmpty || number == null || number < -20 || number > 300) {
@@ -357,25 +800,22 @@ class _PlanEditorState extends State<PlanEditor> {
     }
     if (elements.isEmpty && base == null) {
       throw const FormatException(
-        'Tambahkan elemen atau unggah gambar denah dahulu.',
+        'Tambahkan elemen, pilih template, atau unggah gambar denah dahulu.',
       );
     }
     setState(() {
-      selected = null;
+      selectedIds.clear();
       rendering = true;
+      hidePins = false;
     });
     await WidgetsBinding.instance.endOfFrame;
-    final canvasContext = capture.currentContext;
-    if (canvasContext != null && canvasContext.mounted) {
-      await Scrollable.ensureVisible(canvasContext);
-    }
     await WidgetsBinding.instance.endOfFrame;
     final png = await render();
     if (!mounted) return;
     final fileNameController = TextEditingController(text: title);
     final pins = elements.where((e) => e['tool'] == 'pin').toList();
 
-    final publish = await Navigator.push<bool>(
+    final action = await Navigator.push<String>(
       context,
       MaterialPageRoute(
         builder: (ctx) => Scaffold(
@@ -386,7 +826,7 @@ class _PlanEditorState extends State<PlanEditor> {
               children: [
                 Text(title, style: Theme.of(ctx).textTheme.headlineMedium),
                 Text(
-                  '${widget.pin.name} · Lantai $number',
+                  '${widget.pin.name} · Lantai $number${footprint != null ? " · ${footprint!.widthM.round()}m x ${footprint!.lengthM.round()}m" : ""}',
                   style: Theme.of(ctx).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 12),
@@ -394,11 +834,12 @@ class _PlanEditorState extends State<PlanEditor> {
                   borderRadius: BorderRadius.circular(18),
                   child: Container(
                     decoration: BoxDecoration(
+                      color: const Color(0xffEFEAE0),
                       border: Border.all(color: ArahinPalette.of(ctx).border),
                       borderRadius: BorderRadius.circular(18),
                     ),
                     child: AspectRatio(
-                      aspectRatio: 4 / 3,
+                      aspectRatio: footprint?.aspectRatio ?? (4 / 3),
                       child: Image.memory(png, fit: BoxFit.contain),
                     ),
                   ),
@@ -420,6 +861,13 @@ class _PlanEditorState extends State<PlanEditor> {
                       foreground: ArahinPalette.of(ctx).terracotta,
                       icon: Icons.location_on_rounded,
                     ),
+                    if (footprint != null)
+                      ArahinStatusPill(
+                        label: footprint!.shapeLabel,
+                        background: ArahinPalette.of(ctx).gpsBlueSoft,
+                        foreground: ArahinPalette.of(ctx).gpsBlue,
+                        icon: Icons.pentagon_outlined,
+                      ),
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -462,12 +910,21 @@ class _PlanEditorState extends State<PlanEditor> {
                   },
                 ),
                 const SizedBox(height: 10),
+                if (!widget.draftMode)
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.save_outlined),
+                    label: const Text('Simpan sebagai draf lokal'),
+                    onPressed: () => Navigator.pop(ctx, 'draft'),
+                  ),
+                const SizedBox(height: 10),
                 FilledButton.icon(
                   icon: const Icon(Icons.layers_rounded),
                   label: Text(
                     widget.draftMode
                         ? 'Pasang ke peta dan lampirkan ke klaim'
-                        : 'Pasang ke peta dan terbitkan',
+                        : widget.canPublish && widget.client != null
+                        ? 'Pasang ke peta dan terbitkan'
+                        : 'Pasang ke peta dan simpan draf',
                   ),
                   onPressed: () async {
                     final next = await Navigator.push<Json>(
@@ -477,12 +934,21 @@ class _PlanEditorState extends State<PlanEditor> {
                           center: widget.pin.center,
                           preview: png,
                           initial: alignment,
+                          footprint: footprint,
+                          buildingId: widget.pin.id,
+                          buildingName: widget.pin.name,
                         ),
                       ),
                     );
                     if (next != null && ctx.mounted) {
                       alignment = next;
-                      Navigator.pop(ctx, true);
+                      Navigator.pop(
+                        ctx,
+                        widget.canPublish && widget.client != null ||
+                                widget.draftMode
+                            ? 'publish'
+                            : 'draft',
+                      );
                     }
                   },
                 ),
@@ -493,22 +959,25 @@ class _PlanEditorState extends State<PlanEditor> {
       ),
     );
     fileNameController.dispose();
-    if (!mounted || publish != true) return;
+    if (!mounted || action == null) return;
+
     setState(() => hidePins = true);
     await WidgetsBinding.instance.endOfFrame;
     final backgroundPng = await render();
-    final document = {
-      'elements': elements,
-      'base': base == null ? null : base64Encode(base!),
-      'preview': base64Encode(backgroundPng),
-      'alignment': alignment,
-    };
+    final document = _buildDocumentPayload(backgroundPng);
     if (utf8.encode(jsonEncode(document)).length > 5900000) {
       throw const FormatException(
         'Denah terlalu besar. Perkecil gambar latar dan ulangi.',
       );
     }
+
     if (widget.draftMode) {
+      await PlanLocalDraftStore.saveDraft(
+        buildingId: widget.pin.id,
+        floorNumber: number,
+        name: title,
+        document: document,
+      );
       if (mounted) {
         Navigator.pop(
           context,
@@ -522,14 +991,24 @@ class _PlanEditorState extends State<PlanEditor> {
       return;
     }
 
-    final table = widget.client.from('indoor_plans');
+    if (action == 'draft' || !widget.canPublish || widget.client == null) {
+      await PlanLocalDraftStore.saveDraft(
+        buildingId: widget.pin.id,
+        floorNumber: number,
+        name: title,
+        document: document,
+      );
+      if (mounted) Navigator.pop(context, true);
+      return;
+    }
+
+    final table = widget.client!.from('indoor_plans');
     final data = {'name': title, 'document': document};
-    if (widget.row == null) {
-      await table.insert({
-        ...data,
-        'building_id': widget.pin.id,
-        'floor_number': number,
-      });
+    if (!_hasExistingCloudRow) {
+      await table.upsert(
+        {...data, 'building_id': widget.pin.id, 'floor_number': number},
+        onConflict: 'building_id,floor_number',
+      );
     } else {
       final updated = await table
           .update(data)
@@ -544,7 +1023,28 @@ class _PlanEditorState extends State<PlanEditor> {
         );
       }
     }
+    await PlanLocalDraftStore.deleteDraft(widget.pin.id, number);
     if (mounted) Navigator.pop(context, true);
+  }
+
+  String _compactEditorPinLabel(Json e) {
+    final full = (e['label'] as String?) ?? '';
+    if (elements.length <= 14) return full;
+    final id = (e['id'] as String?) ?? '';
+    if (RegExp(r'^\d{3,4}[A-Za-z]?$').hasMatch(id)) return id;
+    return full
+        .replaceFirst('Ruang Dosen ', '')
+        .replaceFirst('Kelas ', '')
+        .replaceFirst('Toilet Wanita', 'WC W')
+        .replaceFirst('Toilet Pria', 'WC P')
+        .replaceFirst('Toilet Difabel', 'WC D')
+        .replaceFirst('Toilet ', 'WC ')
+        .replaceFirst('Tangga ', 'Tg. ')
+        .replaceFirst('Lift Elektro (1-2)', 'Lift 1-2')
+        .replaceFirst('Lift Statistika (3-4)', 'Lift 3-4')
+        .replaceFirst('Pantry Timur', 'Pantry T')
+        .replaceFirst('Pantry Barat', 'Pantry B')
+        .replaceFirst('Mushola Pria', 'Musala');
   }
 
   Widget _buildElementWidget(Json e, double width) {
@@ -552,13 +1052,16 @@ class _PlanEditorState extends State<PlanEditor> {
     final wScale = (e['wScale'] as num?)?.toDouble() ?? 1.0;
     final hScale = (e['hScale'] as num?)?.toDouble() ?? 1.0;
     final angle = (e['angle'] as num?)?.toDouble() ?? 0.0;
-    final size = width * 0.068 * scale;
+    final isDensePin = e['tool'] == 'pin' && elements.length > 14;
+    final size = width * (isDensePin ? 0.048 : 0.068) * scale;
     return Transform.rotate(
       angle: angle * math.pi / 180,
       child: FloorSymbolWidget(
         tool: e['tool'] as String,
         baseSize: size,
-        label: (e['label'] as String?) ?? '',
+        label: e['tool'] == 'pin'
+            ? _compactEditorPinLabel(e)
+            : ((e['label'] as String?) ?? ''),
         roomKind: (e['roomKind'] as String?) ?? 'checkpoint',
         wScale: wScale,
         hScale: hScale,
@@ -566,632 +1069,1529 @@ class _PlanEditorState extends State<PlanEditor> {
     );
   }
 
-  Widget _buildCanvas() {
+  Widget _buildCanvasStage() {
     final p = ArahinPalette.of(context);
-    return AspectRatio(
-      aspectRatio: 4 / 3,
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final size = box.biggest;
-          return DragTarget<String>(
-            onAcceptWithDetails: (d) {
-              final rb =
-                  surface.currentContext!.findRenderObject() as RenderBox;
-              place(d.data, rb.globalToLocal(d.offset), size);
-            },
-            builder: (_, candidate, _) => GestureDetector(
-              key: surface,
-              behavior: HitTestBehavior.opaque,
-              onTapUp: (d) => place(tool, d.localPosition, size),
-              child: Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: candidate.isNotEmpty ? p.terracotta : p.border,
-                    width: candidate.isNotEmpty ? 2 : 1.4,
-                  ),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: RepaintBoundary(
-                  key: capture,
-                  child: ColoredBox(
-                    color: Colors.white,
-                    child: Stack(
-                      clipBehavior: Clip.hardEdge,
-                      children: [
-                        if (showGrid && !rendering)
-                          const Positioned.fill(
-                            child: IgnorePointer(
-                              child: CustomPaint(painter: _CanvasGridPainter()),
+    final fp = footprint;
+    final aspect = fp?.aspectRatio ?? (4 / 3);
+    final single = _singleSelected;
+
+    return Container(
+      color: const Color(0xffEFEAE0),
+      child: Stack(
+        children: [
+          // Main interactive canvas centered in stage
+          Positioned.fill(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 48, 10, 44),
+              child: Center(
+                child: AspectRatio(
+                  aspectRatio: aspect,
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      final size = box.biggest;
+                      return DragTarget<String>(
+                        onAcceptWithDetails: (d) {
+                          final rb =
+                              surface.currentContext!.findRenderObject()
+                                  as RenderBox;
+                          final local = rb.globalToLocal(d.offset);
+                          // Offset slightly toward finger center of dragged badge
+                          place(d.data, local + const Offset(28, 22), size);
+                        },
+                        builder: (_, candidate, _) => GestureDetector(
+                          key: surface,
+                          behavior: HitTestBehavior.opaque,
+                          onTapUp: (d) {
+                            if (mode == _EditorMode.add) {
+                              place(tool, d.localPosition, size);
+                            } else {
+                              setState(() => selectedIds.clear());
+                            }
+                          },
+                          onPanStart: mode == _EditorMode.select
+                              ? (d) => setState(() {
+                                  _marqueeStart = d.localPosition;
+                                  _marqueeCurrent = d.localPosition;
+                                })
+                              : null,
+                          onPanUpdate: mode == _EditorMode.select
+                              ? (d) => setState(() {
+                                  _marqueeCurrent = d.localPosition;
+                                })
+                              : null,
+                          onPanEnd: mode == _EditorMode.select
+                              ? (_) {
+                                  if (_marqueeStart != null &&
+                                      _marqueeCurrent != null) {
+                                    final rect = Rect.fromPoints(
+                                      _marqueeStart!,
+                                      _marqueeCurrent!,
+                                    );
+                                    if (rect.width > 8 || rect.height > 8) {
+                                      setState(() {
+                                        selectedIds.clear();
+                                        for (final e in elements) {
+                                          final pt = Offset(
+                                            size.width *
+                                                (e['x'] as num).toDouble(),
+                                            size.height *
+                                                (e['y'] as num).toDouble(),
+                                          );
+                                          if (rect.contains(pt)) {
+                                            selectedIds.add(e['id'] as String);
+                                          }
+                                        }
+                                      });
+                                    }
+                                  }
+                                  setState(() {
+                                    _marqueeStart = null;
+                                    _marqueeCurrent = null;
+                                  });
+                                }
+                              : null,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: candidate.isNotEmpty
+                                    ? p.terracotta
+                                    : p.border,
+                                width: candidate.isNotEmpty ? 2.4 : 1.4,
+                              ),
                             ),
-                          ),
-                        if (base != null)
-                          Positioned.fill(
-                            child: Opacity(
-                              opacity: rendering ? 1.0 : baseOpacity,
-                              child: Image.memory(base!, fit: BoxFit.contain),
-                            ),
-                          ),
-                        for (final (i, e) in elements.indexed)
-                          if (!hidePins || e['tool'] != 'pin')
-                            Positioned(
-                              left: size.width * (e['x'] as num).toDouble(),
-                              top: size.height * (e['y'] as num).toDouble(),
-                              child: FractionalTranslation(
-                                translation: const Offset(-.5, -.5),
-                                child: GestureDetector(
-                                  onTap: () => setState(() => selected = i),
-                                  onPanStart: (_) {
-                                    _recordUndo();
-                                    setState(() => selected = i);
-                                  },
-                                  onPanUpdate: (d) => setState(() {
-                                    e['x'] = ((e['x'] as num).toDouble() +
-                                            d.delta.dx / size.width)
-                                        .clamp(.01, .99);
-                                    e['y'] = ((e['y'] as num).toDouble() +
-                                            d.delta.dy / size.height)
-                                        .clamp(.01, .99);
-                                  }),
-                                  onPanEnd: (_) {
-                                    if (!snapGrid) return;
-                                    setState(() {
-                                      e['x'] = _snapCoord(
-                                        (e['x'] as num).toDouble(),
-                                      );
-                                      e['y'] = _snapCoord(
-                                        (e['y'] as num).toDouble(),
-                                      );
-                                    });
-                                  },
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(
-                                        width: 1.8,
-                                        color: selected == i && !rendering
-                                            ? p.terracotta
-                                            : Colors.transparent,
-                                      ),
-                                    ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(2),
-                                      child: _buildElementWidget(e, size.width),
-                                    ),
+                            clipBehavior: Clip.antiAlias,
+                            child: RepaintBoundary(
+                              key: capture,
+                              child: ClipPath(
+                                clipper: rendering &&
+                                        fp != null &&
+                                        fp.isNonRectangular
+                                    ? _FootprintPolygonClipper(fp.uvPolygon)
+                                    : null,
+                                child: ColoredBox(
+                                  // Transparent exterior when rendering non-rectangular L/U buildings!
+                                  color: rendering &&
+                                          fp != null &&
+                                          fp.isNonRectangular
+                                      ? Colors.transparent
+                                      : const Color(0xffF7F6EE),
+                                  child: Stack(
+                                    clipBehavior: Clip.hardEdge,
+                                    children: [
+                                      if (fp != null)
+                                        Positioned.fill(
+                                          child: IgnorePointer(
+                                            child: CustomPaint(
+                                              painter: _FootprintShellPainter(
+                                                uvPolygon: fp.uvPolygon,
+                                                isNonRectangular:
+                                                    fp.isNonRectangular,
+                                                rendering: rendering,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      if (showGrid && !rendering)
+                                        const Positioned.fill(
+                                          child: IgnorePointer(
+                                            child: CustomPaint(
+                                              painter: _CanvasGridPainter(),
+                                            ),
+                                          ),
+                                        ),
+                                      if (base != null)
+                                        Positioned.fill(
+                                          child: Opacity(
+                                            opacity: rendering
+                                                ? 1.0
+                                                : baseOpacity,
+                                            child: Image.memory(
+                                              base!,
+                                              fit: BoxFit.fill,
+                                            ),
+                                          ),
+                                        ),
+                                      for (final e in elements)
+                                        if ((!hidePins && showPins) ||
+                                            e['tool'] != 'pin')
+                                          _buildPositionedElement(
+                                            e,
+                                            size,
+                                            isSingleSelected:
+                                                single != null &&
+                                                single['id'] == e['id'],
+                                          ),
+                                      if (_marqueeStart != null &&
+                                          _marqueeCurrent != null &&
+                                          !rendering)
+                                        Positioned.fromRect(
+                                          rect: Rect.fromPoints(
+                                            _marqueeStart!,
+                                            _marqueeCurrent!,
+                                          ),
+                                          child: IgnorePointer(
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                color: p.forest.withValues(
+                                                  alpha: 0.14,
+                                                ),
+                                                border: Border.all(
+                                                  color: p.forest,
+                                                  width: 1.6,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                               ),
                             ),
-                      ],
-                    ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
             ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildInspector(Map<String, dynamic> e) {
-    final p = ArahinPalette.of(context);
-    final kind = e['tool'] as String;
-    final canResizeAxes = planSymbolsById[kind]?.vector == true;
-    final scale = (e['scale'] as num?)?.toDouble() ?? 1.0;
-    final wScale = (e['wScale'] as num?)?.toDouble() ?? 1.0;
-    final hScale = (e['hScale'] as num?)?.toDouble() ?? 1.0;
-
-    return Container(
-      margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: p.cardSurface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: p.terracotta.withValues(alpha: 0.45)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  e['label'] as String,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              if (kind == 'pin' || kind == 'text')
-                IconButton(
-                  tooltip: 'Ubah label',
-                  icon: const Icon(Icons.edit_outlined),
-                  onPressed: () async {
-                    final next = await _labelDialog(
-                      kind: kind,
-                      initialLabel: e['label'] as String,
-                      initialRoomKind:
-                          (e['roomKind'] as String?) ?? 'classroom',
-                    );
-                    if (next != null && mounted) {
-                      _recordUndo();
-                      setState(() {
-                        e['label'] = next.label;
-                        if (next.roomKind != null) {
-                          e['roomKind'] = next.roomKind;
-                        }
-                      });
-                    }
-                  },
-                ),
-              IconButton(
-                tooltip: 'Duplikat elemen',
-                icon: const Icon(Icons.copy_outlined),
-                onPressed: elements.length >= 250
-                    ? null
-                    : () {
-                        _recordUndo();
-                        final copy = Map<String, dynamic>.from(e)
-                          ..['id'] =
-                              DateTime.now().microsecondsSinceEpoch.toString()
-                          ..['x'] = ((e['x'] as num).toDouble() + 0.04).clamp(
-                            0.02,
-                            0.98,
-                          )
-                          ..['y'] = ((e['y'] as num).toDouble() + 0.04).clamp(
-                            0.02,
-                            0.98,
-                          );
-                        setState(() {
-                          elements.add(copy);
-                          selected = elements.length - 1;
-                        });
-                      },
-              ),
-              IconButton(
-                tooltip: 'Putar 15°',
-                icon: const Icon(Icons.rotate_right_rounded),
-                onPressed: () {
-                  _recordUndo();
-                  setState(() {
-                    e['angle'] = (((e['angle'] as num?)?.toDouble() ?? 0) + 15) %
-                        360;
-                  });
-                },
-              ),
-              IconButton(
-                tooltip: 'Hapus elemen',
-                icon: Icon(Icons.delete_outline_rounded, color: p.terracotta),
-                onPressed: () {
-                  _recordUndo();
-                  setState(() {
-                    elements.removeAt(selected!);
-                    selected = null;
-                  });
-                },
-              ),
-            ],
           ),
-          Row(
-            children: [
-              const SizedBox(width: 56, child: Text('Ukuran')),
-              Expanded(
-                child: Slider(
-                  min: 0.4,
-                  max: 4.0,
-                  value: scale.clamp(0.4, 4.0),
-                  onChanged: (v) => setState(() => e['scale'] = v),
-                ),
+
+          // Top floating mode & canvas utility bar
+          Positioned(
+            top: 6,
+            left: 10,
+            right: 10,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _ModePill(
+                    icon: Icons.select_all_rounded,
+                    label: 'Pilih',
+                    active: mode == _EditorMode.select,
+                    onTap: () => setState(() => mode = _EditorMode.select),
+                  ),
+                  const SizedBox(width: 6),
+                  _ModePill(
+                    icon: Icons.open_with_rounded,
+                    label: 'Edit',
+                    active: mode == _EditorMode.edit,
+                    onTap: () => setState(() {
+                      mode = _EditorMode.edit;
+                      dockTab = _DockTab.edit;
+                    }),
+                  ),
+                  const SizedBox(width: 6),
+                  _ModePill(
+                    icon: Icons.add_box_outlined,
+                    label: 'Tambah',
+                    active: mode == _EditorMode.add,
+                    onTap: () => setState(() {
+                      mode = _EditorMode.add;
+                      dockTab = _DockTab.symbols;
+                    }),
+                  ),
+                  const SizedBox(width: 6),
+                  _ModePill(
+                    icon: Icons.dashboard_customize_outlined,
+                    label: 'Rekomendasi',
+                    active: dockTab == _DockTab.recommend,
+                    accent: true,
+                    onTap: () => setState(() => dockTab = _DockTab.recommend),
+                  ),
+                  const SizedBox(width: 8),
+                  _MiniToggleChip(
+                    label: 'Grid',
+                    active: showGrid,
+                    onTap: () => setState(() => showGrid = !showGrid),
+                  ),
+                  const SizedBox(width: 4),
+                  _MiniToggleChip(
+                    label: 'Snap',
+                    active: snapGrid,
+                    onTap: () => setState(() => snapGrid = !snapGrid),
+                  ),
+                  const SizedBox(width: 4),
+                  _MiniToggleChip(
+                    label: 'Pin',
+                    active: showPins,
+                    onTap: () => setState(() => showPins = !showPins),
+                  ),
+                  if (fp != null) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.cardSurface.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Text(
+                        '${fp.widthM.round()}m×${fp.lengthM.round()}m · ${elements.length}/250',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: p.mutedInk,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
-            ],
+            ),
           ),
-          if (canResizeAxes)
-            Row(
-              children: [
-                const SizedBox(width: 56, child: Text('Panjang')),
-                Expanded(
-                  child: Slider(
-                    min: 0.4,
-                    max: 3.5,
-                    value: wScale.clamp(0.4, 3.5),
-                    onChanged: (v) => setState(() => e['wScale'] = v),
+
+          // Bottom floating contextual action bar (like EditMap2.png dark pill)
+          if (selectedIds.isNotEmpty)
+            Positioned(
+              left: 10,
+              right: 10,
+              bottom: 6,
+              child: Center(
+                child: Material(
+                  color: p.ink,
+                  elevation: 4,
+                  borderRadius: BorderRadius.circular(999),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            selectedIds.length == 1
+                                ? (single?['label'] as String? ?? '1 objek')
+                                : '${selectedIds.length} objek dipilih',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          if (single != null &&
+                              (single['tool'] == 'pin' ||
+                                  single['tool'] == 'text'))
+                            _DarkPillBtn(
+                              icon: Icons.edit_outlined,
+                              tooltip: 'Ubah label',
+                              onTap: () async {
+                                final next = await _labelDialog(
+                                  kind: single['tool'] as String,
+                                  initialLabel: single['label'] as String,
+                                  initialRoomKind:
+                                      (single['roomKind'] as String?) ??
+                                      'classroom',
+                                );
+                                if (next != null && mounted) {
+                                  _recordUndo();
+                                  setState(() {
+                                    single['label'] = next.label;
+                                    if (next.roomKind != null) {
+                                      single['roomKind'] = next.roomKind;
+                                    }
+                                  });
+                                }
+                              },
+                            ),
+                          _DarkPillBtn(
+                            icon: Icons.copy_rounded,
+                            tooltip: 'Duplikat',
+                            onTap: _duplicateSelected,
+                          ),
+                          _DarkPillBtn(
+                            icon: Icons.rotate_right_rounded,
+                            tooltip: 'Putar 90°',
+                            onTap: () => _rotateSelected(90),
+                          ),
+                          _DarkPillBtn(
+                            icon: Icons.delete_outline_rounded,
+                            tooltip: 'Hapus terpilih',
+                            color: const Color(0xffFF9A76),
+                            onTap: _deleteSelected,
+                          ),
+                          _DarkPillBtn(
+                            icon: Icons.close_rounded,
+                            tooltip: 'Batal pilih',
+                            onTap: () => setState(() => selectedIds.clear()),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-                const SizedBox(width: 44, child: Text('Lebar')),
-                Expanded(
-                  child: Slider(
-                    min: 0.4,
-                    max: 3.5,
-                    value: hScale.clamp(0.4, 3.5),
-                    onChanged: (v) => setState(() => e['hScale'] = v),
-                  ),
+              ),
+            )
+          else if (message != null)
+            Positioned(
+              left: 10,
+              right: 10,
+              bottom: 6,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
                 ),
-              ],
+                decoration: BoxDecoration(
+                  color: p.cardSurface.withValues(alpha: 0.95),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: p.border),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        message!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                    InkWell(
+                      onTap: () => setState(() => message = null),
+                      child: Icon(Icons.close_rounded, size: 16, color: p.mutedInk),
+                    ),
+                  ],
+                ),
+              ),
             ),
         ],
       ),
     );
   }
 
-  Widget _buildGraphicLibrary() {
+  Widget _buildPositionedElement(
+    Map<String, dynamic> e,
+    Size size, {
+    required bool isSingleSelected,
+  }) {
+    final p = ArahinPalette.of(context);
+    final id = e['id'] as String;
+    final isSelected = selectedIds.contains(id);
+    final showHandles = isSingleSelected && !rendering;
+    final spec = planSymbolsById[e['tool'] as String];
+    final canExtendAxes = spec?.resizableAxes == true;
+    final baseDim = size.width * 0.068 * ((e['scale'] as num?)?.toDouble() ?? 1.0);
+
+    return Positioned(
+      left: size.width * (e['x'] as num).toDouble(),
+      top: size.height * (e['y'] as num).toDouble(),
+      child: FractionalTranslation(
+        translation: const Offset(-0.5, -0.5),
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
+          children: [
+            GestureDetector(
+              onTap: () => _toggleSelect(
+                id,
+                additive: mode == _EditorMode.select && selectedIds.isNotEmpty,
+              ),
+              onPanStart: (_) {
+                _recordUndo();
+                if (!selectedIds.contains(id)) {
+                  setState(() {
+                    selectedIds
+                      ..clear()
+                      ..add(id);
+                  });
+                }
+              },
+              onPanUpdate: (d) {
+                final targets = selectedIds.contains(id)
+                    ? _selectedElements
+                    : [e];
+                setState(() {
+                  for (final item in targets) {
+                    item['x'] = ((item['x'] as num).toDouble() +
+                            d.delta.dx / size.width)
+                        .clamp(0.01, 0.99);
+                    item['y'] = ((item['y'] as num).toDouble() +
+                            d.delta.dy / size.height)
+                        .clamp(0.01, 0.99);
+                  }
+                });
+              },
+              onPanEnd: (_) {
+                if (!snapGrid) return;
+                final targets = selectedIds.contains(id)
+                    ? _selectedElements
+                    : [e];
+                setState(() {
+                  for (final item in targets) {
+                    item['x'] = _snapCoord((item['x'] as num).toDouble());
+                    item['y'] = _snapCoord((item['y'] as num).toDouble());
+                  }
+                });
+              },
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  color: isSelected && !rendering
+                      ? p.terracotta.withValues(alpha: 0.09)
+                      : Colors.transparent,
+                  border: Border.all(
+                    width: isSelected && !rendering ? 2.0 : 0.0,
+                    color: isSelected && !rendering
+                        ? p.terracotta
+                        : Colors.transparent,
+                  ),
+                ),
+                child: Padding(
+                  padding: EdgeInsets.all(showHandles ? 6 : 2),
+                  child: _buildElementWidget(e, size.width),
+                ),
+              ),
+            ),
+
+            // Generous 48x48dp direct on-canvas EXTEND / RESIZE handles (Item #4)
+            if (showHandles && canExtendAxes)
+              Positioned(
+                right: -24,
+                child: _CanvasResizeHandle(
+                  tooltip: 'Tarik untuk perpanjang',
+                  icon: Icons.open_in_full_rounded,
+                  horizontal: true,
+                  onDragStart: _recordUndo,
+                  onDragDelta: (delta) {
+                    final angleRad =
+                        ((e['angle'] as num?)?.toDouble() ?? 0.0) *
+                        math.pi /
+                        180.0;
+                    final along =
+                        delta.dx * math.cos(angleRad) +
+                        delta.dy * math.sin(angleRad);
+                    final unit = math.max(
+                      12.0,
+                      baseDim * (spec?.widthFactor ?? 1.0),
+                    );
+                    setState(() {
+                      final cur = (e['wScale'] as num?)?.toDouble() ?? 1.0;
+                      e['wScale'] = (cur + (along * 2.0 / unit)).clamp(0.3, 8.0);
+                    });
+                  },
+                ),
+              ),
+            if (showHandles && canExtendAxes)
+              Positioned(
+                bottom: -24,
+                child: _CanvasResizeHandle(
+                  tooltip: 'Tarik untuk perlebar',
+                  icon: Icons.height_rounded,
+                  horizontal: false,
+                  onDragStart: _recordUndo,
+                  onDragDelta: (delta) {
+                    final angleRad =
+                        ((e['angle'] as num?)?.toDouble() ?? 0.0) *
+                        math.pi /
+                        180.0;
+                    final perp =
+                        -delta.dx * math.sin(angleRad) +
+                        delta.dy * math.cos(angleRad);
+                    final unit = math.max(
+                      12.0,
+                      baseDim * (spec?.heightFactor ?? 1.0),
+                    );
+                    setState(() {
+                      final cur = (e['hScale'] as num?)?.toDouble() ?? 1.0;
+                      e['hScale'] = (cur + (perp * 2.0 / unit)).clamp(0.3, 8.0);
+                    });
+                  },
+                ),
+              ),
+            if (showHandles)
+              Positioned(
+                right: -22,
+                bottom: -22,
+                child: _CanvasResizeHandle(
+                  tooltip: 'Ubah skala keseluruhan',
+                  icon: Icons.aspect_ratio_rounded,
+                  horizontal: true,
+                  corner: true,
+                  onDragStart: _recordUndo,
+                  onDragDelta: (delta) {
+                    setState(() {
+                      final cur = (e['scale'] as num?)?.toDouble() ?? 1.0;
+                      e['scale'] = (cur + (delta.dx + delta.dy) / 140.0).clamp(
+                        0.4,
+                        4.0,
+                      );
+                    });
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBottomDock() {
+    final p = ArahinPalette.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: p.cardSurface,
+        border: Border(top: BorderSide(color: p.border, width: 1.2)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x14000000),
+            blurRadius: 10,
+            offset: Offset(0, -2),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          // Clean docked tab bar (EditMap.png Step 2 & EditMap2.png)
+          Row(
+            children: [
+              _DockTabBtn(
+                label: 'Simbol',
+                icon: Icons.widgets_outlined,
+                active: dockTab == _DockTab.symbols,
+                onTap: () => setState(() => dockTab = _DockTab.symbols),
+              ),
+              _DockTabBtn(
+                label: selectedIds.isEmpty
+                    ? 'Edit'
+                    : 'Edit (${selectedIds.length})',
+                icon: Icons.tune_rounded,
+                active: dockTab == _DockTab.edit,
+                onTap: () => setState(() => dockTab = _DockTab.edit),
+              ),
+              _DockTabBtn(
+                label: 'Template AI',
+                icon: Icons.dashboard_customize_outlined,
+                active: dockTab == _DockTab.recommend,
+                onTap: () => setState(() => dockTab = _DockTab.recommend),
+              ),
+              _DockTabBtn(
+                label: 'Latar',
+                icon: Icons.image_outlined,
+                active: dockTab == _DockTab.background,
+                onTap: () => setState(() => dockTab = _DockTab.background),
+              ),
+            ],
+          ),
+          Divider(height: 1, color: p.border),
+          Expanded(
+            child: switch (dockTab) {
+              _DockTab.symbols => _buildSymbolsDock(),
+              _DockTab.edit => _buildEditDock(),
+              _DockTab.recommend => _buildRecommendDock(),
+              _DockTab.background => _buildBackgroundDock(),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSymbolsDock() {
     final p = ArahinPalette.of(context);
     final filtered = query.isEmpty
         ? symbolsForCategory(activeCategory)
         : planSymbols
-            .where(
-              (s) =>
-                  s.label.toLowerCase().contains(query) ||
-                  s.category.label.toLowerCase().contains(query),
-            )
-            .toList(growable: false);
+              .where(
+                (s) =>
+                    s.label.toLowerCase().contains(query) ||
+                    s.category.label.toLowerCase().contains(query),
+              )
+              .toList(growable: false);
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: p.cardSurface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: p.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+          child: Row(
             children: [
               Expanded(
-                child: Text(
-                  'Perpustakaan Grafik',
-                  style: Theme.of(context).textTheme.titleMedium,
+                child: SizedBox(
+                  height: 40,
+                  child: TextField(
+                    controller: symbolSearch,
+                    onChanged: (v) =>
+                        setState(() => query = v.trim().toLowerCase()),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                      hintText: 'Cari simbol (tarik ke kanvas di atas)',
+                      hintStyle: const TextStyle(fontSize: 12.5),
+                      suffixIcon: query.isEmpty
+                          ? null
+                          : IconButton(
+                              icon: const Icon(Icons.close_rounded, size: 16),
+                              onPressed: () {
+                                symbolSearch.clear();
+                                setState(() => query = '');
+                              },
+                            ),
+                    ),
+                  ),
                 ),
-              ),
-              Text(
-                'Tarik atau ketuk',
-                style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: symbolSearch,
-            onChanged: (v) => setState(() => query = v.trim().toLowerCase()),
-            decoration: InputDecoration(
-              isDense: true,
-              prefixIcon: const Icon(Icons.search_rounded, size: 20),
-              hintText: 'Cari simbol (dinding, pintu, toilet, pin...)',
-              suffixIcon: query.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.close_rounded, size: 18),
-                      onPressed: () {
-                        symbolSearch.clear();
-                        setState(() => query = '');
-                      },
+        ),
+        if (query.isEmpty)
+          SizedBox(
+            height: 36,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              children: [
+                for (final cat in SymbolCategory.values)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(cat.label, style: const TextStyle(fontSize: 12)),
+                      selected: activeCategory == cat,
+                      onSelected: (_) => setState(() => activeCategory = cat),
                     ),
+                  ),
+              ],
             ),
           ),
-          if (query.isEmpty) ...[
-            const SizedBox(height: 10),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final cat in SymbolCategory.values)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        avatar: Icon(cat.icon, size: 16),
-                        label: Text(cat.label),
-                        selected: activeCategory == cat,
-                        onSelected: (_) => setState(() => activeCategory = cat),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 10),
-          if (filtered.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(
-                'Simbol tidak ditemukan.',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            )
-          else
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final sym in filtered)
-                  LongPressDraggable<String>(
-                    data: sym.id,
-                    feedback: Material(
-                      color: Colors.transparent,
-                      child: Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: p.terracotta, width: 1.6),
-                        ),
-                        child: FloorSymbolWidget(
-                          tool: sym.id,
-                          baseSize: 22,
-                          label: sym.id == 'pin' ? 'Ruang' : sym.label,
-                        ),
-                      ),
-                    ),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => setState(() => tool = sym.id),
-                      child: Container(
-                        width: 96,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: tool == sym.id ? p.forestSoft : p.warmPaper,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: tool == sym.id ? p.forest : p.border,
-                            width: tool == sym.id ? 1.6 : 1,
+        const SizedBox(height: 6),
+        Expanded(
+          child: filtered.isEmpty
+              ? Center(
+                  child: Text(
+                    'Simbol tidak ditemukan.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                )
+              : GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 94,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 1.04,
+                  ),
+                  itemCount: filtered.length,
+                  itemBuilder: (context, i) {
+                    final sym = filtered[i];
+                    final isCurrentTool = tool == sym.id;
+                    // Instant Draggable (no slow long-press wait!) so dragging any
+                    // icon straight up onto the canvas immediately spawns it!
+                    return Draggable<String>(
+                      data: sym.id,
+                      dragAnchorStrategy: pointerDragAnchorStrategy,
+                      feedback: Material(
+                        color: Colors.transparent,
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: p.terracotta, width: 2),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x33000000),
+                                blurRadius: 8,
+                                offset: Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: FloorSymbolWidget(
+                            tool: sym.id,
+                            baseSize: 24,
+                            label: sym.id == 'pin' ? 'Ruang' : sym.label,
                           ),
                         ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            SizedBox(
-                              height: 30,
-                              child: Center(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: FloorSymbolWidget(
-                                    tool: sym.id,
-                                    baseSize: 18,
-                                    label: sym.id == 'pin'
-                                        ? 'Pin'
-                                        : sym.id == 'text'
-                                        ? 'Aa'
-                                        : '',
+                      ),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => setState(() {
+                          tool = sym.id;
+                          mode = _EditorMode.add;
+                        }),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isCurrentTool ? p.forestSoft : p.warmPaper,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isCurrentTool ? p.forest : p.border,
+                              width: isCurrentTool ? 1.6 : 1,
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              SizedBox(
+                                height: 32,
+                                child: Center(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: FloorSymbolWidget(
+                                      tool: sym.id,
+                                      baseSize: 22,
+                                      label: sym.id == 'pin'
+                                          ? 'Pin'
+                                          : sym.id == 'text'
+                                          ? 'Aa'
+                                          : '',
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(height: 5),
-                            Text(
-                              sym.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: tool == sym.id
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                                color: p.ink,
+                              const SizedBox(height: 5),
+                              Text(
+                                sym.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: isCurrentTool
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: p.ink,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-              ],
-            ),
-        ],
-      ),
+                    );
+                  },
+                ),
+        ),
+      ],
     );
   }
 
-  Widget _buildHeaderForm() {
+  Widget _buildEditDock() {
     final p = ArahinPalette.of(context);
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: p.cardSurface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: p.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: TextField(
-                  controller: name,
-                  maxLength: 80,
-                  decoration: const InputDecoration(
-                    labelText: 'Nama berkas denah',
-                    counterText: '',
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: TextField(
-                  controller: floor,
-                  enabled: widget.row == null,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    signed: true,
-                  ),
-                  decoration: const InputDecoration(labelText: 'Nomor lantai'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
+    final single = _singleSelected;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 42)),
+              onPressed: elements.isEmpty ? null : _selectAll,
+              icon: const Icon(Icons.select_all_rounded, size: 18),
+              label: const Text('Pilih semua'),
+            ),
+            if (selectedIds.isNotEmpty) ...[
               FilledButton.tonalIcon(
                 style: FilledButton.styleFrom(
+                  minimumSize: const Size(48, 42),
                   backgroundColor: p.terracottaSoft,
                   foregroundColor: p.terracotta,
-                  minimumSize: const Size(48, 44),
                 ),
-                onPressed: () => run(uploadAndStandardizeAi),
-                icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
-                label: const Text('Unggah & Rapikan AI'),
+                onPressed: _deleteSelected,
+                icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                label: Text('Hapus (${selectedIds.length})'),
               ),
               OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(48, 44),
-                ),
-                onPressed: () => run(uploadTraceOnly),
-                icon: const Icon(Icons.image_outlined, size: 18),
-                label: const Text('Latar trace'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size(48, 42)),
+                onPressed: _duplicateSelected,
+                icon: const Icon(Icons.copy_rounded, size: 18),
+                label: const Text('Duplikat'),
               ),
-              if (base != null)
-                TextButton.icon(
-                  onPressed: () => setState(() => base = null),
-                  icon: const Icon(Icons.layers_clear_outlined, size: 18),
-                  label: const Text('Hapus latar'),
-                ),
             ],
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 42)),
+              onPressed: elements.isEmpty ? null : _rotateWholePlan90Cw,
+              icon: const Icon(Icons.rotate_90_degrees_cw_rounded, size: 18),
+              label: const Text('Putar denah 90°'),
+            ),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 42)),
+              onPressed: elements.isEmpty ? null : _fitElementsToFootprint,
+              icon: const Icon(Icons.fit_screen_rounded, size: 18),
+              label: const Text('Sesuaikan siluet'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (single == null)
+          Text(
+            selectedIds.isEmpty
+                ? 'Pilih 1 objek untuk mengatur panjang/lebar/rotasi, atau seret kotak di kanvas (mode Pilih) untuk multi-select.'
+                : '${selectedIds.length} objek terpilih. Seret salah satu di kanvas untuk menggeser bersama, atau tekan Hapus/Duplikat.',
+            style: Theme.of(context).textTheme.bodySmall,
+          )
+        else ...[
+          _SliderRow(
+            label: 'Ukuran',
+            value: ((single['scale'] as num?)?.toDouble() ?? 1.0).clamp(0.4, 4.0),
+            min: 0.4,
+            max: 4.0,
+            onChanged: (v) => setState(() => single['scale'] = v),
           ),
-          if (base != null)
-            Row(
-              children: [
-                Text(
-                  'Transparansi latar',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                Expanded(
-                  child: Slider(
-                    min: 0.1,
-                    max: 1.0,
-                    value: baseOpacity,
-                    onChanged: (v) => setState(() => baseOpacity = v),
+          if (planSymbolsById[single['tool']]?.resizableAxes == true) ...[
+            _SliderRow(
+              label: 'Panjang',
+              value: ((single['wScale'] as num?)?.toDouble() ?? 1.0).clamp(
+                0.3,
+                8.0,
+              ),
+              min: 0.3,
+              max: 8.0,
+              onChanged: (v) => setState(() => single['wScale'] = v),
+            ),
+            _SliderRow(
+              label: 'Lebar',
+              value: ((single['hScale'] as num?)?.toDouble() ?? 1.0).clamp(
+                0.3,
+                8.0,
+              ),
+              min: 0.3,
+              max: 8.0,
+              onChanged: (v) => setState(() => single['hScale'] = v),
+            ),
+          ],
+          _SliderRow(
+            label: 'Rotasi',
+            value: (((single['angle'] as num?)?.toDouble() ?? 0.0) % 360).clamp(
+              0.0,
+              360.0,
+            ),
+            min: 0.0,
+            max: 360.0,
+            suffix: '°',
+            onChanged: (v) => setState(() => single['angle'] = v),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildRecommendDock() {
+    final p = ArahinPalette.of(context);
+    final fp = footprint;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(48, 44),
+                backgroundColor: p.forest,
+              ),
+              onPressed: busy ? null : () => run(() => generateRecommendedPlan()),
+              icon: const Icon(Icons.architecture_rounded, size: 18),
+              label: const Text('Rekomendasi AI Sesuai Gedung'),
+            ),
+            FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(48, 44),
+                backgroundColor: p.terracottaSoft,
+                foregroundColor: p.terracotta,
+              ),
+              onPressed: busy ? null : () => run(uploadAndStandardizeAi),
+              icon: const Icon(Icons.add_a_photo_outlined, size: 18),
+              label: const Text('Upload Foto & Rapikan AI'),
+            ),
+          ],
+        ),
+        if (fp != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Siluet gedung peta: ${fp.shapeLabel} (${fp.widthM.round()}m x ${fp.lengthM.round()}m) · Template otomatis menyesuaikan bentuk & sudut gedung.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 108,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: floorPlanTemplates.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (context, i) {
+              final tpl = floorPlanTemplates[i];
+              return SizedBox(
+                width: 196,
+                child: Material(
+                  color: p.warmPaper,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: p.border),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => applyTemplateOffline(tpl.id),
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(tpl.icon, size: 18, color: p.forest),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  tpl.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.titleSmall
+                                      ?.copyWith(color: p.ink),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Expanded(
+                            child: Text(
+                              tpl.subtitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              Text(
+                                'Ketuk pakai',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: p.forest,
+                                ),
+                              ),
+                              const Spacer(),
+                              InkWell(
+                                onTap: busy
+                                    ? null
+                                    : () => run(
+                                        () => generateRecommendedPlan(
+                                          templateId: tpl.id,
+                                        ),
+                                      ),
+                                child: Text(
+                                  'AI Fit',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: p.terracotta,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-              ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBackgroundDock() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 44)),
+              onPressed: busy ? null : () => run(uploadTraceOnly),
+              icon: const Icon(Icons.image_outlined, size: 18),
+              label: const Text('Unggah latar trace'),
             ),
+            if (base != null)
+              TextButton.icon(
+                onPressed: () => setState(() => base = null),
+                icon: const Icon(Icons.layers_clear_outlined, size: 18),
+                label: const Text('Hapus latar'),
+              ),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 44)),
+              onPressed: busy ? null : () => run(saveLocalDraftOnly),
+              icon: const Icon(Icons.save_outlined, size: 18),
+              label: const Text('Simpan draf lokal'),
+            ),
+          ],
+        ),
+        if (base != null) ...[
+          const SizedBox(height: 8),
+          _SliderRow(
+            label: 'Opasitas',
+            value: baseOpacity,
+            min: 0.1,
+            max: 1.0,
+            onChanged: (v) => setState(() => baseOpacity = v),
+          ),
         ],
-      ),
+      ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final p = ArahinPalette.of(context);
-    final e = selected == null || selected! >= elements.length
-        ? null
-        : elements[selected!];
-
-    final canvasColumn = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildHeaderForm(),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            IconButton(
-              tooltip: 'Urungkan',
-              onPressed: _undoStack.isEmpty ? null : _undo,
-              icon: const Icon(Icons.undo_rounded),
-            ),
-            IconButton(
-              tooltip: 'Ulangi',
-              onPressed: _redoStack.isEmpty ? null : _redo,
-              icon: const Icon(Icons.redo_rounded),
-            ),
-            FilterChip(
-              label: const Text('Grid'),
-              selected: showGrid,
-              onSelected: (v) => setState(() => showGrid = v),
-            ),
-            const SizedBox(width: 6),
-            FilterChip(
-              label: const Text('Snap'),
-              selected: snapGrid,
-              onSelected: (v) => setState(() => snapGrid = v),
-            ),
-            const Spacer(),
-            Text(
-              '${elements.length}/250',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        _buildCanvas(),
-        if (e != null) _buildInspector(e),
-        if (busy) ...[
-          const SizedBox(height: 10),
-          const LinearProgressIndicator(),
-        ],
-        if (message != null) ...[
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: p.softSurface,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Text(message!, style: Theme.of(context).textTheme.bodySmall),
-          ),
-        ],
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: () => run(preview),
-          icon: const Icon(Icons.preview_rounded),
-          label: const Text('Render dan pratinjau'),
-        ),
-      ],
-    );
-
     return Scaffold(
       backgroundColor: p.warmPaper,
       appBar: AppBar(
-        title: Text(
-          widget.draftMode
-              ? 'Denah awal klaim · ${widget.pin.name}'
-              : 'Studio denah · ${widget.pin.name}',
+        titleSpacing: 0,
+        title: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: _editMetaDialog,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name.text.trim().isEmpty
+                            ? widget.pin.name
+                            : name.text.trim(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      Text(
+                        'Lantai ${floor.text.trim().isEmpty ? "?" : floor.text.trim()} · ketuk ubah info',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(Icons.edit_outlined, size: 16, color: p.mutedInk),
+              ],
+            ),
+          ),
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Urungkan',
+            onPressed: _undoStack.isEmpty ? null : _undo,
+            icon: const Icon(Icons.undo_rounded),
+          ),
+          IconButton(
+            tooltip: 'Ulangi',
+            onPressed: _redoStack.isEmpty ? null : _redo,
+            icon: const Icon(Icons.redo_rounded),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(64, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+              ),
+              onPressed: busy ? null : () => run(preview),
+              child: const Text('Pratinjau'),
+            ),
+          ),
+        ],
       ),
       body: SafeArea(
         child: AbsorbPointer(
           absorbing: busy,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              if (constraints.maxWidth > 720) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: 310,
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(14),
-                        child: _buildGraphicLibrary(),
-                      ),
-                    ),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(0, 14, 14, 24),
-                        child: canvasColumn,
-                      ),
-                    ),
-                  ],
-                );
-              }
-              return ListView(
-                padding: const EdgeInsets.fromLTRB(14, 6, 14, 28),
-                children: [
-                  canvasColumn,
-                  const SizedBox(height: 14),
-                  _buildGraphicLibrary(),
-                ],
-              );
-            },
+          child: Column(
+            children: [
+              if (busy || loadingFootprint) const LinearProgressIndicator(),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    if (constraints.maxWidth > 760) {
+                      return Row(
+                        children: [
+                          SizedBox(width: 340, child: _buildBottomDock()),
+                          Expanded(child: _buildCanvasStage()),
+                        ],
+                      );
+                    }
+                    return Column(
+                      children: [
+                        Expanded(flex: 58, child: _buildCanvasStage()),
+                        Expanded(flex: 42, child: _buildBottomDock()),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
+}
+
+class _ModePill extends StatelessWidget {
+  const _ModePill({
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.onTap,
+    this.accent = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool active;
+  final bool accent;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ArahinPalette.of(context);
+    final bg = active
+        ? (accent ? p.terracotta : p.forest)
+        : p.cardSurface.withValues(alpha: 0.96);
+    final fg = active ? Colors.white : (accent ? p.terracotta : p.ink);
+    return Material(
+      color: bg,
+      elevation: active ? 2 : 0.5,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(999),
+        side: BorderSide(color: active ? bg : p.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: fg),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniToggleChip extends StatelessWidget {
+  const _MiniToggleChip({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ArahinPalette.of(context);
+    return Material(
+      color: active ? p.forestSoft : p.cardSurface.withValues(alpha: 0.92),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(999),
+        side: BorderSide(color: active ? p.forest : p.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: active ? p.forest : p.mutedInk,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DarkPillBtn extends StatelessWidget {
+  const _DarkPillBtn({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.color = Colors.white,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: tooltip,
+    child: InkWell(
+      customBorder: const CircleBorder(),
+      onTap: onTap,
+      child: SizedBox(
+        width: 40,
+        height: 40,
+        child: Icon(icon, size: 19, color: color),
+      ),
+    ),
+  );
+}
+
+class _DockTabBtn extends StatelessWidget {
+  const _DockTabBtn({
+    required this.label,
+    required this.icon,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ArahinPalette.of(context);
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          height: 46,
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: active ? p.forest : Colors.transparent,
+                width: 2.5,
+              ),
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 16, color: active ? p.forest : p.mutedInk),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                    color: active ? p.forest : p.mutedInk,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Wide >= 48x48dp touch-target on-canvas resize / extend handle.
+class _CanvasResizeHandle extends StatelessWidget {
+  const _CanvasResizeHandle({
+    required this.tooltip,
+    required this.icon,
+    required this.horizontal,
+    required this.onDragStart,
+    required this.onDragDelta,
+    this.corner = false,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final bool horizontal;
+  final bool corner;
+  final VoidCallback onDragStart;
+  final ValueChanged<Offset> onDragDelta;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ArahinPalette.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanStart: (_) => onDragStart(),
+        onPanUpdate: (d) => onDragDelta(d.delta),
+        child: SizedBox(
+          width: 48,
+          height: 48,
+          child: Center(
+            child: Container(
+              width: corner ? 26 : (horizontal ? 24 : 32),
+              height: corner ? 26 : (horizontal ? 32 : 24),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(corner ? 999 : 8),
+                border: Border.all(color: p.terracotta, width: 2.2),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x33000000),
+                    blurRadius: 4,
+                    offset: Offset(0, 1.5),
+                  ),
+                ],
+              ),
+              child: Icon(icon, size: 14, color: p.terracotta),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SliderRow extends StatelessWidget {
+  const _SliderRow({
+    required this.label,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.onChanged,
+    this.suffix = 'x',
+  });
+
+  final String label;
+  final double value;
+  final double min;
+  final double max;
+  final ValueChanged<double> onChanged;
+  final String suffix;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      SizedBox(
+        width: 62,
+        child: Text(label, style: Theme.of(context).textTheme.bodySmall),
+      ),
+      Expanded(
+        child: Slider(min: min, max: max, value: value, onChanged: onChanged),
+      ),
+      SizedBox(
+        width: 44,
+        child: Text(
+          suffix == '°'
+              ? '${value.round()}°'
+              : '${value.toStringAsFixed(1)}$suffix',
+          textAlign: TextAlign.end,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+    ],
+  );
+}
+
+class _FootprintPolygonClipper extends CustomClipper<Path> {
+  const _FootprintPolygonClipper(this.uvPolygon);
+  final List<UvPoint> uvPolygon;
+
+  @override
+  Path getClip(Size size) {
+    final path = Path();
+    if (uvPolygon.length < 3) {
+      return path..addRect(Offset.zero & size);
+    }
+    path.moveTo(uvPolygon.first.u * size.width, uvPolygon.first.v * size.height);
+    for (var i = 1; i < uvPolygon.length; i++) {
+      path.lineTo(uvPolygon[i].u * size.width, uvPolygon[i].v * size.height);
+    }
+    return path..close();
+  }
+
+  @override
+  bool shouldReclip(_FootprintPolygonClipper old) => old.uvPolygon != uvPolygon;
+}
+
+class _FootprintShellPainter extends CustomPainter {
+  const _FootprintShellPainter({
+    required this.uvPolygon,
+    required this.isNonRectangular,
+    required this.rendering,
+  });
+
+  final List<UvPoint> uvPolygon;
+  final bool isNonRectangular;
+  final bool rendering;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (uvPolygon.length < 3) return;
+    final path = Path()
+      ..moveTo(uvPolygon.first.u * size.width, uvPolygon.first.v * size.height);
+    for (var i = 1; i < uvPolygon.length; i++) {
+      path.lineTo(uvPolygon[i].u * size.width, uvPolygon[i].v * size.height);
+    }
+    path.close();
+
+    if (isNonRectangular && !rendering) {
+      // Shade exterior outside the L/U/T footprint while editing
+      final outside = Path.combine(
+        PathOperation.difference,
+        Path()..addRect(Offset.zero & size),
+        path,
+      );
+      canvas.drawPath(outside, Paint()..color = const Color(0x28AE3E15));
+    }
+
+    canvas.drawPath(path, Paint()..color = const Color(0xffF7F6EE));
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0xff536D60)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4.0
+        ..strokeJoin = StrokeJoin.miter,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_FootprintShellPainter old) =>
+      old.uvPolygon != uvPolygon || old.rendering != rendering;
 }
 
 class _CanvasGridPainter extends CustomPainter {
@@ -1200,13 +2600,13 @@ class _CanvasGridPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final minor = Paint()
-      ..color = const Color(0xFFEBE6DC)
+      ..color = const Color(0xFFE5DFD5)
       ..strokeWidth = 0.8;
     final major = Paint()
-      ..color = const Color(0xFFDAD3C6)
+      ..color = const Color(0xFFD2C9BA)
       ..strokeWidth = 1.1;
     const cols = 20;
-    const rows = 15;
+    const rows = 20;
     for (var i = 1; i < cols; i++) {
       final x = size.width * i / cols;
       canvas.drawLine(

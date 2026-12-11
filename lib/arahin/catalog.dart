@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -5,9 +6,17 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'building_footprint.dart';
+
 const towerId = 'its-tower-2';
 
 class BuildingPin {
+  BuildingPin({
+    required this.id,
+    required this.name,
+    required this.center,
+  });
+
   BuildingPin.fromJson(Map<String, dynamic> data)
     : id = data['id'] as String,
       name = data['name'] as String,
@@ -15,13 +24,19 @@ class BuildingPin {
         (data['latitude'] as num).toDouble(),
         (data['longitude'] as num).toDouble(),
       );
+
   final String id, name;
   final LatLng center;
 }
 
 class CampusCatalog extends ChangeNotifier {
-  CampusCatalog(this.client);
+  CampusCatalog(this.client) {
+    unawaited(_loadBundledPresets());
+  }
+
   final SupabaseClient client;
+  List<BuildingPin> _cloudPins = [];
+  List<BuildingPin> _bundledPins = [];
   List<BuildingPin> pins = [];
   String status = 'Memuat katalog kampus…';
   Set<String>? managed;
@@ -29,24 +44,51 @@ class CampusCatalog extends ChangeNotifier {
   bool hasCatalog = false;
   bool _closed = false;
 
+  Future<void> _loadBundledPresets() async {
+    final presets = await BuildingFootprintService.loadBundledBuildings();
+    if (_closed || presets.isEmpty) return;
+    _bundledPins = [
+      for (final p in presets)
+        BuildingPin(id: p.id, name: p.name, center: p.center),
+    ];
+    _rebuildMergedPins();
+    if (!hasCatalog) {
+      hasCatalog = true;
+      status = 'Katalog kampus · ${pins.length} gedung';
+    }
+    notifyListeners();
+  }
+
+  void _rebuildMergedPins() {
+    final merged = <String, BuildingPin>{
+      for (final p in _bundledPins) p.id: p,
+      for (final p in _cloudPins) p.id: p,
+    };
+    pins = merged.values.toList()..sort((a, b) => a.name.compareTo(b.name));
+  }
+
   Future<void> refresh() async {
     if (loading) return;
     loading = true;
     const key = 'arahin.catalog.v1';
-    if (pins.isEmpty) {
+    if (_bundledPins.isEmpty) {
+      await _loadBundledPresets();
+    }
+    if (_cloudPins.isEmpty) {
       try {
         final json = (await SharedPreferences.getInstance()).getString(key);
         if (json != null && !_closed) {
-          pins = (jsonDecode(json) as List)
+          _cloudPins = (jsonDecode(json) as List)
               .cast<Map<String, dynamic>>()
               .map(BuildingPin.fromJson)
               .toList();
+          _rebuildMergedPins();
           hasCatalog = true;
           status = 'Katalog tersimpan · memeriksa pembaruan';
           notifyListeners();
         }
       } catch (_) {
-        /* Bundled Tower 2 remains available. */
+        /* Bundled campus buildings remain available. */
       }
     }
     try {
@@ -55,15 +97,16 @@ class CampusCatalog extends ChangeNotifier {
           .select('id,name,latitude,longitude')
           .order('name')
           .timeout(const Duration(seconds: 8));
-      pins = rows.map(BuildingPin.fromJson).toList();
+      _cloudPins = rows.map(BuildingPin.fromJson).toList();
+      _rebuildMergedPins();
       hasCatalog = true;
       status = 'Katalog Supabase · ${pins.length} gedung';
       if (!_closed) notifyListeners();
       try {
-        final rows = await client
+        final managedRows = await client
             .rpc<List<dynamic>>('arahin_managed_buildings')
             .timeout(const Duration(seconds: 6));
-        managed = rows.map((r) => r['building_id'] as String).toSet();
+        managed = managedRows.map((r) => r['building_id'] as String).toSet();
       } catch (_) {
         managed = null;
       }

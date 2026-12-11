@@ -30,6 +30,56 @@ class CampusBuilding {
   final List<CampusFloor> floors;
 }
 
+class CorridorSegment {
+  const CorridorSegment({
+    required this.x1,
+    required this.y1,
+    required this.x2,
+    required this.y2,
+  });
+
+  final double x1, y1, x2, y2;
+
+  static List<CorridorSegment> parseList(dynamic raw) {
+    if (raw is! List) return const [];
+    final out = <CorridorSegment>[];
+    for (final item in raw) {
+      if (item is List && item.length >= 2) {
+        final a = item[0];
+        final b = item[1];
+        if (a is List && b is List && a.length >= 2 && b.length >= 2) {
+          out.add(
+            CorridorSegment(
+              x1: (a[0] as num).toDouble(),
+              y1: (a[1] as num).toDouble(),
+              x2: (b[0] as num).toDouble(),
+              y2: (b[1] as num).toDouble(),
+            ),
+          );
+        }
+      } else if (item is Map) {
+        final x1 = item['x1'], y1 = item['y1'], x2 = item['x2'], y2 = item['y2'];
+        if (x1 is num && y1 is num && x2 is num && y2 is num) {
+          out.add(
+            CorridorSegment(
+              x1: x1.toDouble(),
+              y1: y1.toDouble(),
+              x2: x2.toDouble(),
+              y2: y2.toDouble(),
+            ),
+          );
+        }
+      }
+    }
+    return out;
+  }
+
+  List<List<double>> toJson() => [
+    [x1, y1],
+    [x2, y2],
+  ];
+}
+
 class CampusFloor {
   CampusFloor.fromJson(Json data)
     : number = data['number'],
@@ -37,7 +87,8 @@ class CampusFloor {
       width = (data['widthM'] as num).toDouble(),
       length = (data['lengthM'] as num).toDouble(),
       alignment = FloorAlignment.verified(data['alignment']),
-      places = [for (final item in data['places']) Place.fromJson(item)] {
+      places = [for (final item in data['places']) Place.fromJson(item)],
+      corridors = CorridorSegment.parseList(data['corridors']) {
     if (width <= 0 ||
         length <= 0 ||
         places.any((p) => p.x < 0 || p.x > width || p.y < 0 || p.y > length) ||
@@ -50,6 +101,7 @@ class CampusFloor {
   final double width, length;
   final FloorAlignment? alignment;
   final List<Place> places;
+  final List<CorridorSegment> corridors;
 }
 
 class FloorAlignment {

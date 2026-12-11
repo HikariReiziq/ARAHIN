@@ -2,8 +2,8 @@ import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../ai/gemini_key_storage.dart';
 import 'brand.dart';
+import 'gemini_key_pool.dart';
 import 'management.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -17,7 +17,6 @@ class SettingsPage extends StatefulWidget {
     required this.onOpenAccount,
     required this.onOpenSensors,
     this.onOpenStudio,
-    this.keyStorage = const FlutterSecureGeminiKeyStorage(),
   });
 
   final SupabaseClient? client;
@@ -28,14 +27,12 @@ class SettingsPage extends StatefulWidget {
   final VoidCallback onOpenAccount;
   final VoidCallback onOpenSensors;
   final VoidCallback? onOpenStudio;
-  final GeminiKeyStorage keyStorage;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  bool? hasLocalAiKey;
   bool isSuperadmin = false;
   String? checkedUserId;
 
@@ -57,14 +54,6 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _loadStatus() async {
     final user = signedInUser(widget.client);
     checkedUserId = user?.id;
-    try {
-      final key = await widget.keyStorage.readKey();
-      if (mounted) {
-        setState(() => hasLocalAiKey = key != null && key.isNotEmpty);
-      }
-    } catch (_) {
-      if (mounted) setState(() => hasLocalAiKey = false);
-    }
     if (user == null || widget.client == null) {
       if (mounted) setState(() => isSuperadmin = false);
       return;
@@ -75,97 +64,6 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (_) {
       if (mounted) setState(() => isSuperadmin = false);
     }
-  }
-
-  Future<void> _openAiKeySheet() async {
-    final controller = TextEditingController();
-    final p = ArahinPalette.of(context);
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: p.cardSurface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          14,
-          20,
-          MediaQuery.viewInsetsOf(ctx).bottom + 20,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: p.border,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'AI Perapi Denah (Gemini)',
-              style: Theme.of(ctx).textTheme.headlineSmall,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'ARAHIN memakai Edge Function Supabase secara utama. Kamu juga dapat menyimpan API key Gemini cadangan di penyimpanan terenkripsi perangkat ini untuk uji lokal.',
-              style: Theme.of(ctx).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: controller,
-              obscureText: true,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: const InputDecoration(
-                labelText: 'Gemini API Key cadangan',
-                hintText: 'Tempel key Google AI Studio baru',
-              ),
-            ),
-            const SizedBox(height: 14),
-            FilledButton(
-              onPressed: () async {
-                final v = controller.text.trim();
-                if (v.isEmpty) return;
-                await widget.keyStorage.writeKey(v);
-                if (ctx.mounted) Navigator.pop(ctx, 'saved');
-              },
-              child: const Text('Simpan terenkripsi di perangkat'),
-            ),
-            if (hasLocalAiKey == true) ...[
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: () async {
-                  await widget.keyStorage.deleteKey();
-                  if (ctx.mounted) Navigator.pop(ctx, 'deleted');
-                },
-                child: const Text('Hapus key perangkat'),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-    controller.dispose();
-    if (!mounted || action == null) return;
-    await _loadStatus();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          action == 'saved'
-              ? 'API key cadangan disimpan aman di perangkat.'
-              : 'API key perangkat dihapus.',
-        ),
-      ),
-    );
   }
 
   @override
@@ -385,17 +283,41 @@ class _SettingsPageState extends State<SettingsPage> {
         if (widget.client != null && widget.managerMode) ...[
           const SizedBox(height: 18),
           ArahinSectionCard(
-            title: 'Studio dan perapi AI',
+            title: 'Studio dan layanan AI',
             children: [
-              _SettingsRow(
-                icon: Icons.auto_fix_high_rounded,
-                iconBg: p.terracottaSoft,
-                iconFg: p.terracotta,
-                title: 'AI Perapi Denah (Gemini)',
-                subtitle: hasLocalAiKey == true
-                    ? 'Edge Function utama + key cadangan perangkat tersimpan'
-                    : 'Edge Function utama · ketuk untuk atur key cadangan lokal',
-                onTap: _openAiKeySheet,
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 13,
+                ),
+                child: Row(
+                  children: [
+                    ArahinIconBadge(
+                      icon: Icons.auto_fix_high_rounded,
+                      background: p.forestSoft,
+                      foreground: p.forest,
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'AI Perapi & Rekomendasi Denah',
+                            style: text.titleMedium,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            GeminiKeyPoolRouter.loadEnvKeys().isNotEmpty
+                                ? 'Dikelola otomatis oleh ARAHIN (${GeminiKeyPoolRouter.loadEnvKeys().length} jalur kunci rotasi anti rate-limit)'
+                                : 'Dikelola otomatis lewat server ARAHIN · tanpa perlu input API key',
+                            style: text.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
