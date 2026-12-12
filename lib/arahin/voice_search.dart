@@ -624,14 +624,14 @@ class ArahinVoiceSearchService {
     final scored = <({VoiceRoomEntry entry, double score})>[];
     for (final e in catalog) {
       final nameL = e.place.name.toLowerCase();
-      final idL = e.place.id.toLowerCase();
+      final number = roomNumber(e.place.id, e.place.name)?.toLowerCase();
       final descL = (e.place.description ?? '').toLowerCase();
       final bldgL = e.building.name.toLowerCase();
       var score = 0.0;
 
       // Exact room number/id hit (e.g. "1019", "704")
       for (final tok in effectiveTokens) {
-        if (idL == tok) {
+        if (number == tok) {
           score += 12.0;
         } else if (RegExp(r'\b' + RegExp.escape(tok) + r'\b').hasMatch(descL)) {
           score += 7.5;

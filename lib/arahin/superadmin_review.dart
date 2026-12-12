@@ -28,6 +28,12 @@ class _ClaimReviewPageState extends State<ClaimReviewPage> {
   Future<List<dynamic>> load() =>
       widget.client.rpc<List<dynamic>>('arahin_pending_claims');
 
+  void _reload() {
+    setState(() {
+      list = load();
+    });
+  }
+
   Future<void> openDetail(Map claim) async {
     final decided = await Navigator.push<bool>(
       context,
@@ -37,7 +43,7 @@ class _ClaimReviewPageState extends State<ClaimReviewPage> {
       ),
     );
     if (decided == true && mounted) {
-      setState(() => list = load());
+      _reload();
     }
   }
 
@@ -182,7 +188,7 @@ class _ClaimReviewPageState extends State<ClaimReviewPage> {
         title: const Text('Tinjau klaim gedung'),
         actions: [
           IconButton(
-            onPressed: busy ? null : () => setState(() => list = load()),
+            onPressed: busy ? null : _reload,
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Perbarui',
           ),

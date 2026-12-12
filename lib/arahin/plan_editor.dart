@@ -43,6 +43,7 @@ class PlanEditor extends StatefulWidget {
     this.row,
     this.draftMode = false,
     this.canPublish = true,
+    this.onDraftSaved,
     this.initialFootprint,
     this.openRecommendOnStart = false,
     this.aiStandardizer,
@@ -52,6 +53,7 @@ class PlanEditor extends StatefulWidget {
   final SupabaseClient? client;
   final BuildingPin pin;
   final Json? row;
+  final VoidCallback? onDraftSaved;
 
   /// When true (during initial building claim), returns a [PlanDraftBundle]
   /// instead of writing directly to `public.indoor_plans`.
@@ -93,6 +95,7 @@ class _PlanEditorState extends State<PlanEditor> {
   late Uint8List? base = doc['base'] == null ? null : base64Decode(doc['base']);
   late Json? alignment = doc['alignment'] as Json?;
   BuildingFootprint? footprint;
+  String? _newTemplate;
   bool loadingFootprint = true;
 
   final capture = GlobalKey();
@@ -349,6 +352,7 @@ class _PlanEditorState extends State<PlanEditor> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Info lantai denah'),
+        scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -385,8 +389,42 @@ class _PlanEditorState extends State<PlanEditor> {
     if (ok == true && mounted) {
       setState(() {
         name.text = draftName.trim();
-        if (!_hasExistingCloudRow) floor.text = draftFloor.trim();
+        if (_hasExistingCloudRow) return;
+        final previous = int.tryParse(floor.text.trim());
+        final next = int.tryParse(draftFloor.trim());
+        floor.text = draftFloor.trim();
+        if (_newTemplate != null &&
+            footprint != null &&
+            previous != null &&
+            next != null &&
+            previous != next) {
+          _updateTemplateNumbers(previous, next);
+        }
       });
+    }
+  }
+
+  // Hanya sesuaikan label bawaan template yang baru dipasang di sesi ini.
+  void _updateTemplateNumbers(int previous, int next) {
+    GeneratedTemplatePlan generate(int number) =>
+        PlanTemplateGenerator.generate(
+          templateId: _newTemplate!,
+          footprint: footprint!,
+          floorNumber: number,
+          buildingName: widget.pin.name,
+        );
+    final before = generate(previous);
+    final after = generate(next);
+    if (name.text == before.suggestedName) name.text = after.suggestedName;
+    final defaults = {for (final e in before.elements) e['id']: e['label']};
+    final labels = {for (final e in after.elements) e['id']: e['label']};
+    for (final e in elements) {
+      final id = e['id'];
+      if (e['tool'] == 'pin' &&
+          e['label'] == defaults[id] &&
+          labels[id] != null) {
+        e['label'] = labels[id];
+      }
     }
   }
 
@@ -649,6 +687,7 @@ class _PlanEditorState extends State<PlanEditor> {
       setState(() {
         base = rectifiedBase;
         baseOpacity = 0.22;
+        _newTemplate = null;
         elements = result.elements;
         if (result.corridors.isNotEmpty) corridors = result.corridors;
         selectedIds.clear();
@@ -714,6 +753,7 @@ class _PlanEditorState extends State<PlanEditor> {
         base = renderedPlate;
         baseOpacity = 1.0;
       }
+      _newTemplate = renderedPlate == null ? null : chosenTemplate;
       elements = result.elements;
       if (result.corridors.isNotEmpty) corridors = result.corridors;
       alignment = fp.toAlignmentJson();
@@ -750,6 +790,7 @@ class _PlanEditorState extends State<PlanEditor> {
     setState(() {
       base = plate;
       baseOpacity = 1.0;
+      _newTemplate = templateId;
       elements = generated.elements;
       corridors = generated.corridors;
       alignment = fp.toAlignmentJson();
@@ -887,7 +928,13 @@ class _PlanEditorState extends State<PlanEditor> {
       name: title,
       document: document,
     );
+    await PlaceMetadataOverrideStore.finishEditorSave(
+      widget.pin.id,
+      number,
+      widget.row,
+    );
     if (!mounted) return;
+    widget.onDraftSaved?.call();
     if (closeOnSave) {
       _closing = true;
       Navigator.pop(context, true);
@@ -1003,6 +1050,11 @@ class _PlanEditorState extends State<PlanEditor> {
         name: title,
         document: document,
       );
+      await PlaceMetadataOverrideStore.finishEditorSave(
+        widget.pin.id,
+        number,
+        widget.row,
+      );
       if (mounted) {
         _closing = true;
         Navigator.pop(context, true);
@@ -1047,6 +1099,11 @@ class _PlanEditorState extends State<PlanEditor> {
         );
       }
     }
+    await PlaceMetadataOverrideStore.finishEditorSave(
+      widget.pin.id,
+      number,
+      widget.row,
+    );
     await PlanDraftRepository.deleteDraft(
       client: widget.client,
       buildingId: widget.pin.id,
@@ -1058,35 +1115,8 @@ class _PlanEditorState extends State<PlanEditor> {
     }
   }
 
-  String _compactEditorPinLabel(Json e) {
-    final full = (e['label'] as String?) ?? '';
-    final id = (e['id'] as String?) ?? '';
-    if (elements.length > 14 && RegExp(r'^\d{3,4}[A-Za-z]?$').hasMatch(id)) {
-      return id;
-    }
-    return full
-        .replaceFirst('Dapur & Ruang Makan', 'Dapur')
-        .replaceFirst('Carport / Garasi', 'Carport')
-        .replaceFirst('Kamar Tidur Utama', 'K. Utama')
-        .replaceFirst('Kamar Tidur ', 'Kamar ')
-        .replaceFirst('Kamar Mandi Atas', 'KM Atas')
-        .replaceFirst('Kamar Mandi', 'KM')
-        .replaceFirst('Ruang Keluarga Atas', 'R. Kel.')
-        .replaceFirst('Ruang Tamu', 'R. Tamu')
-        .replaceFirst('Tangga ke Lantai 2', 'Tangga')
-        .replaceFirst('Ruang Dosen ', '')
-        .replaceFirst('Kelas ', '')
-        .replaceFirst('Toilet Wanita', 'WC W')
-        .replaceFirst('Toilet Pria', 'WC P')
-        .replaceFirst('Toilet Difabel', 'WC D')
-        .replaceFirst('Toilet ', 'WC ')
-        .replaceFirst('Tangga ', 'Tg. ')
-        .replaceFirst('Lift Elektro (1-2)', 'Lift 1-2')
-        .replaceFirst('Lift Statistika (3-4)', 'Lift 3-4')
-        .replaceFirst('Pantry Timur', 'Pantry T')
-        .replaceFirst('Pantry Barat', 'Pantry B')
-        .replaceFirst('Mushola Pria', 'Musala');
-  }
+  String _compactEditorPinLabel(Json e) =>
+      compactRoomLabel(e['id'] as String? ?? '', e['label'] as String? ?? '');
 
   Widget _buildElementWidget(Json e, double width) {
     final scale = (e['scale'] as num?)?.toDouble() ?? 1.0;

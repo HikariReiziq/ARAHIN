@@ -93,14 +93,21 @@
 
 ## 4. Status Verifikasi & Hal yang Masih Terbuka
 
+### Edit ruang di Mode Pemilik
+
+- Gunakan `compactRoomLabel` dan `roomNumber` di `campus.dart`. ID teknis tetap menjadi identitas pin untuk rute. Nomor tampilan diambil dari kode ruang yang valid atau dari nama.
+- Edit dari detail ruang tersimpan lokal per gedung, lantai, dan ID pin. `PlaceMetadataOverrideStore.applyToEditorRow` memasukkan perubahan ke Studio. `finishEditorSave` hanya membersihkan edit yang sudah masuk ke simpanan sukses untuk lantai itu. Penerbitan tetap melalui Studio. Nama bawaan template baru mengikuti perubahan nomor lantai selama sesi pembuatan.
+- Pencarian suara memakai katalog aktif. `_publishedFloors` menyimpan lantai terbit selama sesi bila jaringan putus. Daftar kosong yang berhasil dimuat tetap menggantikan salinan lama. Ini belum menjamin akses ke lantai terbit setelah mulai ulang tanpa jaringan.
+- Gunakan `TextFormField` untuk input sederhana di dialog. Hindari melepas controller saat `showDialog` selesai karena animasi keluar masih berjalan. Saat memperbarui `FutureBuilder`, gunakan blok di dalam `setState` agar callback tidak mengembalikan `Future`.
+
 ### Sudah Terverifikasi
-- **Lokal:** `flutter analyze --no-pub --no-version-check` bersih (0 isu), **135/135 tes Flutter lulus** (termasuk 2 tes regresi penerbitan `indoor_plans` `INSERT` murni / fallback `PATCH` 23505 / fallback `Simpan draf` 42501 di `arahin_plan_test.dart`, suite `arahin_offline_stability_test.dart`, plus 4 suite Fase 9).
-- **Perangkat Fisik Samsung Galaxy A54 (`SM-A546E`):** Build debug terbaru (`--dart-define-from-file=.env`) sudah terpasang ulang via `adb install -r` dan diverifikasi langsung: peta menyatu Tower 2 ITS Lantai 7 (pin `701..705` jernih tanpa kotak error `object.dart`), perpindahan tab `Peta` <-> `Pengaturan` bebas `_dependents.isEmpty`, dan `adb logcat` bebas error. Uji publikasi langsung Lantai 1 Tower 2 ITS ke server produksi Supabase diserahkan ke pengguna.
+- Analisis Flutter bersih (0 isu). Seluruh **143/143 tes** lulus, termasuk interaksi dialog, Studio, daftar lantai, penyegaran klaim tiruan, pencarian suara, dan pemulihan koneksi.
+- [QA Mode Pemilik di Samsung Galaxy A54](QA_PEMILIK_A54.md) membedakan pemeriksaan aplikasi utama dari uji simpan dengan akun dan server tiruan.
 - **APK Rilis Universal WhatsApp (Opsi 1):** `build/app/outputs/flutter-apk/ARAHIN-release.apk` dibangun ulang hanya dengan `SUPABASE_URL` & `SUPABASE_PUBLISHABLE_KEY` (terverifikasi 0 kunci Gemini tertanam di APK; folder `build/` tetap di-ignore Git).
 - **Supabase Aktif (terverifikasi baca-saja via publishable key sebelumnya):**
   - `buildings` berisi 1 gedung (`its-tower-2`) hingga migrasi `0005`..`0007` dijalankan (klien sudah menampilkan 19 gedung ITS + Rumah Hikari + bangunan custom lokal).
   - `arahin_managed_buildings` mengembalikan `its-tower-2` (klaim `approved` lama sudah ada).
-  - `indoor_plans` aktif dan masih kosong (`[]`).
+  - Lantai 5 Tower 2 ITS terlihat di aplikasi utama pada 12 Desember 2026. Status lama yang menyebut `indoor_plans` kosong sudah tidak berlaku. Audit ini tidak menulis ke Supabase produksi.
   - Bucket `profile-photos`, `floorplan-drafts`, `floorplan-published` sudah ada (`claim-proofs` dibuat di migrasi `0006`, `user_floor_drafts` di migrasi `0007`).
 
 ### Masih Terbuka (Butuh Eksekusi Admin di Supabase Dashboard & Uji Live)

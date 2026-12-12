@@ -4,6 +4,16 @@ Dokumen ini mencatat kronologi milestone, perubahan desain, perbaikan bug, dan a
 
 ---
 
+## [2026-12-12] Mode Pemilik Gedung, edit ruang dan stabilitas Lantai 5
+
+- `floor_view.dart` dan `management.dart` menyerahkan siklus hidup input ke `TextFormField`. Kapsul lantai berada di luar denah dan pin fasilitas di lantai padat memakai ikon.
+- `campus.dart`, `campus_map.dart`, `voice_search.dart`, dan `plan_editor.dart` berbagi aturan nomor ruang. Nomor bawaan template yang baru dipasang mengikuti perubahan lantai jika label belum disunting.
+- `plan_drafts.dart`, `app.dart`, dan `building_plans.dart` menerapkan edit lokal saat membuka Studio, mempertahankan lantai terbit selama sesi, dan memeriksa klaim saat masuk melalui Direktori. Pembaruan daftar lantai dan `superadmin_review.dart` tidak lagi mengembalikan `Future` dari `setState`.
+- Analisis Flutter 0 isu. Dua putaran terakhir lulus **143/143 tes**. Uji terpisah di A54 mencakup penyimpanan lokal dengan akun tiruan dan pemeriksaan baca-saja aplikasi utama. [Catatan pengujian dan batas bukti](QA_PEMILIK_A54.md).
+- APK debug diperbarui dengan `adb install -r`. APK debug dan rilis memakai dua konfigurasi publik Supabase. Audit kedua APK tidak menemukan kunci Gemini. Tidak ada perubahan data produksi atau penerbitan ke GitHub.
+
+---
+
 ## [2026-12-12] Hotfix Penerbitan Lantai Baru `public.indoor_plans` (Fix `42501` `.upsert()`), Fallback Draf 1-Ketuk, & Urutan Refresh Cloud
 
 - **Akar Masalah:** Saat pengelola terverifikasi menerbitkan lantai baru di Tower 2 ITS (misalnya Lantai 1 memakai template `Gedung Kuliah (Lorong)`), `PlanEditor` mengirim `table.upsert(..., onConflict: 'building_id,floor_number')`. PostgREST menerjemahkannya ke `INSERT ... ON CONFLICT DO UPDATE SET building_id=..., floor_number=..., name=..., document=...`, yang ditolak PostgreSQL dengan `42501: permission denied for table indoor_plans` karena migrasi `0003` membatasi hak `UPDATE` hanya pada kolom `(name, document, revision)`. Selain itu, banner galat tidak menyediakan tombol simpan draf 1-ketuk, dan refresh lokal vs cloud di `app.dart` berjalan paralel.

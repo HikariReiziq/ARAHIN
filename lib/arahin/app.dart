@@ -59,8 +59,9 @@ class _ArahinAppState extends State<ArahinApp> {
           body: Center(
             child: snapshot.hasError
                 ? TextButton(
-                    onPressed: () =>
-                        setState(() => data = CampusBuilding.load()),
+                    onPressed: () => setState(() {
+                      data = CampusBuilding.load();
+                    }),
                     child: const Text('Denah gagal dibaca · coba lagi'),
                   )
                 : const _ArahinSplash(),
@@ -104,6 +105,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
   Map<String, CampusBuilding> bundledExtras = const {};
   List<CustomBuildingRecord> customBuildings = const [];
   Map<String, CampusBuilding> resolvedBuildings = {};
+  final _publishedFloors = <String, List<CampusFloor>>{};
   StreamSubscription<AuthState>? auth;
   bool? managerMode;
   bool modeLoaded = false;
@@ -212,7 +214,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
     if (bundled != null) {
       for (final f in bundled.floors) {
         if (hidden.contains(f.number)) continue;
-        floors[f.number] = await PlaceMetadataOverrideStore.applyToFloor(id, f);
+        floors[f.number] = f;
       }
     }
     if (fetchCloud && widget.client != null) {
@@ -223,14 +225,20 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
             .eq('building_id', id)
             .order('floor_number')
             .timeout(const Duration(seconds: 4));
+        // Hanya respons sukses yang menggantikan salinan sesi, termasuk daftar kosong.
+        final published = <CampusFloor>[];
         for (final row in rows) {
-          final f = await PlaceMetadataOverrideStore.applyToFloor(
-            id,
-            publishedFloor(row),
-          );
-          floors[f.number] = f;
+          try {
+            published.add(publishedFloor(row));
+          } catch (_) {
+            // Denah yang rusak tidak menghalangi pemuatan lantai lain.
+          }
         }
+        _publishedFloors[id] = published;
       } catch (_) {}
+    }
+    for (final f in _publishedFloors[id] ?? const <CampusFloor>[]) {
+      floors[f.number] = f;
     }
     final drafts = await PlanDraftRepository.listDraftsForBuilding(
       fetchCloud ? widget.client : null,
@@ -238,16 +246,15 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
     );
     for (final d in drafts) {
       try {
-        final f = await PlaceMetadataOverrideStore.applyToFloor(
-          id,
-          publishedFloor(d),
-        );
+        final f = publishedFloor(d);
         floors[f.number] = f;
       } catch (_) {}
     }
     if (floors.isEmpty) return null;
-    final sorted = floors.values.toList()
-      ..sort((a, b) => a.number.compareTo(b.number));
+    final sorted = [
+      for (final f in floors.values)
+        await PlaceMetadataOverrideStore.applyToFloor(id, f),
+    ]..sort((a, b) => a.number.compareTo(b.number));
     final pin = pinFor(id);
     return CampusBuilding(
       name: pin.name,
@@ -599,8 +606,24 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
     sync();
   }
 
-  /// Opens building management (floor CRUD if local/approved, or claim flow if
-  /// unclaimed).
+  Future<bool> _hasApprovedClaim(String buildingId) async {
+    final user = signedInUser(widget.client);
+    if (user == null) return false;
+    try {
+      final claim = await widget.client!
+          .from('building_claims')
+          .select('status')
+          .eq('building_id', buildingId)
+          .eq('applicant_id', user.id)
+          .maybeSingle()
+          .timeout(const Duration(seconds: 4));
+      return claim?['status'] == 'approved' &&
+          signedInUser(widget.client)?.id == user.id;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> manageBuilding(String buildingId) async {
     if (detail || widget.client == null) return;
     final user = sessionUserOfflineTolerant(widget.client);
@@ -608,24 +631,9 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
       await openProfile(loginOnly: true);
       return;
     }
-    final liveUser = signedInUser(widget.client);
     final pin = pinFor(buildingId);
     final isLocalOrBundled = localBuildingIds.contains(buildingId);
-    var approved = false;
-    if (liveUser != null) {
-      try {
-        final claimRow = await widget.client!
-            .from('building_claims')
-            .select('status')
-            .eq('building_id', buildingId)
-            .eq('applicant_id', liveUser.id)
-            .maybeSingle()
-            .timeout(const Duration(seconds: 4));
-        approved = claimRow?['status'] == 'approved';
-      } catch (_) {
-        approved = false;
-      }
-    }
+    final approved = await _hasApprovedClaim(buildingId);
     if (!mounted) return;
     detail = true;
     sync();
@@ -799,6 +807,9 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
     if (detail) return;
     detail = true;
     sync();
+    final approved = isManager && await _hasApprovedClaim(pin.id);
+    if (!mounted) return;
+    var changed = false;
     final selected = await Navigator.push<OpenedFloor>(
       context,
       MaterialPageRoute(
@@ -808,17 +819,19 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
           bundled: _bundledFor(pin.id),
           defaultBuilding: widget.building,
           owner: isManager,
-          onBuildingChanged: () {
-            unawaited(_loadPresetAndLocalBuildings());
-            unawaited(catalog?.refresh());
-          },
+          canPublish: approved,
+          onBuildingChanged: () => changed = true,
         ),
       ),
     );
     if (!mounted) return;
     detail = false;
     sync();
-    await _loadPresetAndLocalBuildings();
+    if (changed) {
+      unawaited(catalog?.refresh());
+      await _refreshBuildingsAndFloors(pin.id);
+      if (!mounted) return;
+    }
     if (selected != null) await showSelected(pin.id, selected);
   }
 
@@ -905,8 +918,6 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
 
   Future<void> openVoiceSearch() async {
     if (!mounted || detail) return;
-    await _refreshAllLocalOverlays();
-    if (!mounted) return;
     final allBuildings = <String, CampusBuilding>{
       towerId: widget.building,
       ...bundledExtras,
@@ -959,22 +970,13 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
       await openProfile(loginOnly: true);
       return;
     }
-    final liveUser = signedInUser(widget.client);
     detail = true;
     sync();
-    var approved = false;
+    var canPublish = await _hasApprovedClaim(activeId);
     Json? row = await PlanLocalDraftStore.loadDraft(activeId, floor.number);
-    if (liveUser != null) {
+    if (row == null && signedInUser(widget.client) != null) {
       try {
-        final claimRow = await widget.client!
-            .from('building_claims')
-            .select('status')
-            .eq('building_id', activeId)
-            .eq('applicant_id', liveUser.id)
-            .maybeSingle()
-            .timeout(const Duration(seconds: 4));
-        approved = claimRow?['status'] == 'approved';
-        row ??= await widget.client!
+        row = await widget.client!
             .from('indoor_plans')
             .select()
             .eq('building_id', activeId)
@@ -982,7 +984,8 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
             .maybeSingle()
             .timeout(const Duration(seconds: 4));
       } catch (_) {
-        approved = false;
+        // Tanpa revisi server, buka salinan yang terlihat hanya sebagai draf.
+        canPublish = false;
       }
     }
     row ??= await PlanLocalDraftStore.rowFromImplementedFloor(
@@ -990,7 +993,14 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
       buildingName: activeBuilding.name,
       floor: floor,
     );
+    row = await PlaceMetadataOverrideStore.applyToEditorRow(activeId, row);
     if (!mounted) return;
+    if (sessionUserOfflineTolerant(widget.client)?.id != user.id) {
+      detail = false;
+      sync();
+      return;
+    }
+    var draftSaved = false;
     final ok = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
@@ -998,14 +1008,15 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
           client: widget.client,
           pin: pinFor(activeId),
           row: row,
-          canPublish: approved,
+          canPublish: canPublish && signedInUser(widget.client)?.id == user.id,
+          onDraftSaved: () => draftSaved = true,
         ),
       ),
     );
     if (!mounted) return;
     detail = false;
     sync();
-    if (ok == true) {
+    if (ok == true || draftSaved) {
       await refreshPublishedFloors(activeId);
     }
   }
@@ -1069,6 +1080,11 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
         for (final f in entry.value.floors) {
           for (final place in f.places) {
             if (place.name.toLowerCase().contains(query) ||
+                (roomNumber(
+                      place.id,
+                      place.name,
+                    )?.toLowerCase().contains(query) ??
+                    false) ||
                 (place.description?.toLowerCase().contains(query) ?? false)) {
               matchingPlaces.add((entry.key, entry.value, f, place));
             }

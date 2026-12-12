@@ -236,6 +236,46 @@ class IndoorRadiusGate {
   void reset() => _inside = false;
 }
 
+final _roomCode = RegExp(r'^\d{3,4}[A-Za-z]?$');
+final _roomCodeInName = RegExp(r'\b\d{3,4}[A-Za-z]?\b');
+final _internalPinId = RegExp(r'\btpl_\w+|\b\d{13,}\b', caseSensitive: false);
+
+String? roomNumber(String id, String name) =>
+    _roomCode.hasMatch(id) ? id : _roomCodeInName.firstMatch(name)?.group(0);
+
+String compactRoomLabel(String id, String name) {
+  final number = roomNumber(id, name);
+  if (number != null) return number;
+  final label = name.replaceAll(_internalPinId, '').trim();
+  if (label.isEmpty) return 'Ruang';
+  return label
+      .replaceFirst('Toilet perempuan', 'WC P')
+      .replaceFirst('Toilet laki-laki', 'WC L')
+      .replaceFirst('Teras Depan', 'Teras')
+      .replaceFirst('Dapur & Ruang Makan', 'Dapur')
+      .replaceFirst('Carport / Garasi', 'Carport')
+      .replaceFirst('Kamar Tidur Utama', 'K. Utama')
+      .replaceFirst('Kamar Tidur ', 'Kamar ')
+      .replaceFirst('Kamar Mandi Atas', 'KM Atas')
+      .replaceFirst('Kamar Mandi', 'KM')
+      .replaceFirst('Ruang Keluarga Atas', 'R. Kel.')
+      .replaceFirst('Ruang Tamu', 'R. Tamu')
+      .replaceFirst('Tangga ke Lantai 2', 'Tangga')
+      .replaceFirst('Ruang Dosen ', '')
+      .replaceFirst('Kelas ', '')
+      .replaceFirst('Toilet Wanita', 'WC W')
+      .replaceFirst('Toilet Pria', 'WC P')
+      .replaceFirst('Toilet Difabel', 'WC Dif.')
+      .replaceFirst('Toilet ', 'WC ')
+      .replaceFirst('Tangga ', 'Tg. ')
+      .replaceFirst('Lift Elektro (1-2)', 'Lift 1-2')
+      .replaceFirst('Lift Statistika (3-4)', 'Lift 3-4')
+      .replaceFirst('Pantry Timur', 'Pantry T')
+      .replaceFirst('Pantry Barat', 'Pantry B')
+      .replaceFirst('Mushola Pria', 'Musala')
+      .replaceFirst('Mushola ', 'Mus. ');
+}
+
 class Place {
   const Place({
     required this.id,

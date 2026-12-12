@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -40,7 +41,12 @@ class PlanLocalDraftStore {
       'local_draft': true,
       'saved_at': DateTime.now().toUtc().toIso8601String(),
     };
-    await prefs.setString(_key(buildingId, floorNumber), jsonEncode(payload));
+    if (!await prefs.setString(
+      _key(buildingId, floorNumber),
+      jsonEncode(payload),
+    )) {
+      throw const FormatException('Draf belum tersimpan di perangkat.');
+    }
     final existing = prefs.getStringList(_indexKey(buildingId)) ?? <String>[];
     final numStr = floorNumber.toString();
     if (!existing.contains(numStr)) {
@@ -429,14 +435,65 @@ class PlaceMetadataOverrideStore {
       'description': (description ?? '').trim(),
       if (deleted) 'deleted': true,
     };
-    await prefs.setString(_placeKey(buildingId, floorNumber), jsonEncode(current));
+    if (!await prefs.setString(
+      _placeKey(buildingId, floorNumber),
+      jsonEncode(current),
+    )) {
+      throw const FormatException(
+        'Perubahan ruang belum tersimpan di perangkat.',
+      );
+    }
   }
 
-  static Future<void> clearForFloor(String buildingId, int floorNumber) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_placeKey(buildingId, floorNumber));
-    } catch (_) {}
+  /// Terapkan perubahan lokal pada pin tanpa membangun ulang geometri Studio.
+  static Future<Json> applyToEditorRow(String buildingId, Json row) async {
+    final overrides = await loadForFloor(
+      buildingId,
+      row['floor_number'] as int,
+    );
+    if (overrides.isEmpty) return row;
+    final doc = row['document'] as Json;
+    final elements = <Json>[];
+    final applied = <String, Json>{};
+    for (final element in (doc['elements'] as List).cast<Json>()) {
+      final change = element['tool'] == 'pin' ? overrides[element['id']] : null;
+      if (change == null) {
+        elements.add(element);
+        continue;
+      }
+      applied[element['id'] as String] = change;
+      if (change['deleted'] != true) {
+        elements.add({
+          ...element,
+          if (change['name'] != null) 'label': change['name'],
+          if (change['kind'] != null) 'roomKind': change['kind'],
+          'description': change['description'] ?? '',
+        });
+      }
+    }
+    return {
+      ...row,
+      'applied_room_edits': applied,
+      'document': {...doc, 'elements': elements},
+    };
+  }
+
+  // Setelah simpan sukses, pertahankan edit yang lebih baru atau belum digabung.
+  static Future<void> finishEditorSave(
+    String buildingId,
+    int number,
+    Json? row,
+  ) async {
+    final applied = row?['applied_room_edits'] as Map<String, Json>?;
+    if (row?['floor_number'] != number || applied == null || applied.isEmpty) {
+      return;
+    }
+    final current = Map.of(await loadForFloor(buildingId, number));
+    final count = current.length;
+    current.removeWhere((id, value) => mapEquals(value, applied[id]));
+    if (current.length == count) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_placeKey(buildingId, number), jsonEncode(current));
   }
 
   static Future<CampusFloor> applyToFloor(

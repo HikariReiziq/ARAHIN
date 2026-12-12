@@ -1246,8 +1246,7 @@ class _CampusMapState extends State<CampusMap> {
   }
 }
 
-bool _isNumberedRoom(Place p) =>
-    p.kind == 'classroom' || RegExp(r'^\d{3,4}[A-Za-z]?$').hasMatch(p.id);
+bool _isNumberedRoom(Place p) => roomNumber(p.id, p.name) != null;
 
 class _BuildingPinButton extends StatelessWidget {
   const _BuildingPinButton({

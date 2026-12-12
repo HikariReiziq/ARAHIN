@@ -16,7 +16,7 @@
 [![Android](https://img.shields.io/badge/Android-API_37_(JDK_17)-3DDC84?style=flat-square&logo=android&logoColor=black)](https://developer.android.com)
 [![Supabase](https://img.shields.io/badge/Supabase-Postgres_%2B_RLS_%2B_Edge-3ECF8E?style=flat-square&logo=supabase&logoColor=black)](https://supabase.com)
 [![Gemini AI](https://img.shields.io/badge/Gemini_AI-Multi--Key_Router-4285F4?style=flat-square&logo=google&logoColor=white)](https://ai.google.dev)
-[![Tests](https://img.shields.io/badge/Tests-135_Passed-185640?style=flat-square&logo=checkmarx&logoColor=white)](#pengujian-dan-status-verifikasi)
+[![Tests](https://img.shields.io/badge/Tests-143_Passed-185640?style=flat-square&logo=checkmarx&logoColor=white)](#pengujian-dan-status-verifikasi)
 
 [Unduh APK](#unduh-dan-pasang-apk-android) · [Latar Belakang](#1-latar-belakang) · [Masalah](#2-rumusan-masalah) · [Solusi](#3-solusi-arahin) · [Tech Stack](#4-tech-stack-dan-arsitektur) · [Cara Kerja](#5-cara-kerja-sistem) · [Screenshot](#7-lampiran-screenshot-aplikasi) · [Roadmap](#10-rancangan-ke-depan-roadmap)
 
@@ -111,7 +111,7 @@ ARAHIN menjawab kelima masalah di atas melalui pendekatan **peta 2D georeferensi
 | **Kecerdasan Buatan** | Google Gemini API (AI Studio & Vertex Express) + Offline Fallback | Edge Function `standardize-floorplan` + `GeminiKeyPoolRouter` | Standardisasi foto denah ke JSON geometri, rekomendasi tata letak sesuai siluet bangunan, serta resolver Pencarian Suara AI anti-halusinasi dengan proteksi sliding-window RPM/TPM/RPD |
 | **Penyimpanan Lokal** | `shared_preferences`, `flutter_secure_storage` | `^2.5.6`, `^11.2.0` | Cache katalog offline, draf denah perangkat (`PlanLocalDraftStore`), CRUD deskripsi ruang (`PlaceMetadataOverrideStore`), dan simpanan terenkripsi Android Keystore |
 | **Komputer Visi (Fondasi)** | `camera`, `google_mlkit_text_recognition`, `image_picker` | `^0.12.2`, `^1.0.3`, `^1.2.4` | Unggah foto bukti/denah, foto profil privat, serta fondasi modul OCR papan ruang untuk fase lanjutan |
-| **Pengujian Otomatis** | `flutter_test`, `http/testing` (`MockClient`) | 135 tes unit & widget | Verifikasi routing A\*, navigasi belok, multi-key router, regresi overflow/crash, stabilitas offline, penerbitan `indoor_plans`, CRUD draf, multi-overlay, dan voice AI |
+| **Pengujian Otomatis** | `flutter_test`, `http/testing` (`MockClient`) | 143 tes unit & widget | Verifikasi routing A\*, navigasi belok, multi-key router, regresi overflow/crash, stabilitas offline, penerbitan `indoor_plans`, CRUD draf, multi-overlay, dan voice AI |
 
 ### Diagram Arsitektur Sistem
 
@@ -347,8 +347,8 @@ NO_PROXY="127.0.0.1,localhost,${NO_PROXY:-}" no_proxy="127.0.0.1,localhost,${no_
 | Lingkup Pengujian | Status | Ringkasan Bukti |
 | :--- | :---: | :--- |
 | **Analisis Statis (`flutter analyze`)** | Lulus | `0 issues found` |
-| **Tes Otomatis (`flutter test`)** | Lulus | **135/135 tes lulus** (routing A\*, turn-by-turn tracker, footprint OBB, key pool, regresi overflow/crash, stabilitas offline & sesi kedaluwarsa, penerbitan `indoor_plans`, CRUD draf, multi-overlay, dan voice AI anti-halusinasi) |
-| **Perangkat Fisik Samsung Galaxy A54** | Terverifikasi | Diuji langsung pada debug APK (`SM-A546E`): multi-overlay `Rumah Hikari` + `Rumah tetangga`, Studio CAD, kalibrasi arah bebas overflow, simpan draf, klaim 1-ketuk, dan Voice AI |
+| **Tes Otomatis (`flutter test`)** | Lulus | **143/143 tes lulus** (routing A\*, turn-by-turn tracker, footprint OBB, key pool, regresi dialog edit ruang, label pin, pilihan lantai, stabilitas offline & sesi kedaluwarsa, penerbitan `indoor_plans`, CRUD draf, multi-overlay, dan voice AI anti-halusinasi) |
+| **Perangkat Fisik Samsung Galaxy A54** | Terverifikasi | [QA Mode Pemilik](docs/QA_PEMILIK_A54.md) mencakup Lantai 5, pencarian suara, dan tiga jalur Studio di aplikasi utama. Uji simpan memakai data tiruan terpisah. |
 | **Build APK Rilis Universal (Opsi 1)** | Selesai | `ARAHIN-release.apk` (~94,8 MB), terverifikasi 0 kunci Gemini tertanam |
 | **Migrasi `0006` & `0007` + Deploy Edge Function di Server Aktif** | Menunggu Eksekusi Admin | Berkas SQL & Edge Function siap di repositori; perlu dieksekusi di Dashboard Supabase untuk sinkronisasi draf cloud & AI server-side penuh |
 
@@ -411,7 +411,7 @@ ARAHIN/
 │   ├── migrations/                       # Migrasi SQL 202612110000 s.d. 202612120007
 │   ├── functions/standardize-floorplan/  # Edge Function AI (standardize, recommend, voice_search)
 │   └── README.md                         # Panduan setup & deploy backend Supabase
-└── test/                                 # 135 tes otomatis unit & widget
+└── test/                                 # 143 tes otomatis unit & widget
 ```
 
 ---

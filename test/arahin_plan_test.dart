@@ -472,6 +472,31 @@ void main() {
         );
       }
 
+      await tester.tap(find.text('101'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Ubah label'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(
+          TextFormField,
+          'Nama ruang (mis. Kelas 704, Kamar Tidur)',
+        ),
+        'Studio Musik',
+      );
+      await tester.tap(find.text('Gunakan'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('ketuk ubah info'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Nomor lantai (-20 s.d. 300)'),
+        '5',
+      );
+      await tester.tap(find.text('Simpan'));
+      await tester.pumpAndSettle();
+      expect(find.text('502'), findsOneWidget);
+      expect(find.text('102'), findsNothing);
+      expect(find.text('Studio Musik'), findsWidgets);
+
       await tester.tap(find.text('Pratinjau'));
       for (
         int i = 0;
@@ -511,9 +536,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(popResult, isTrue);
-      final savedDraft = await PlanLocalDraftStore.loadDraft('its-tower-2', 1);
+      final savedDraft = await PlanLocalDraftStore.loadDraft('its-tower-2', 5);
       expect(savedDraft, isNotNull);
-      expect(savedDraft?['floor_number'], 1);
+      expect(savedDraft?['floor_number'], 5);
+      final labels = publishedFloor(savedDraft!).places.map((p) => p.name);
+      expect(labels, containsAll(['Studio Musik', 'Kelas 502', 'Kelas 506']));
 
       await tester.pumpWidget(const SizedBox());
       await tester.runAsync(client.dispose);

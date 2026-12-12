@@ -19,26 +19,7 @@ typedef ConfirmedPlace = ({int floor, String id, String name});
 
 IconData placeIcon(String kind) => roomKindSpec(kind).icon;
 
-String compactPlaceLabel(Place place) {
-  if (place.kind == 'classroom' ||
-      RegExp(r'^\d{3,4}[A-Za-z]?$').hasMatch(place.id)) {
-    return place.id;
-  }
-  return place.name
-      .replaceFirst('Toilet perempuan', 'WC P')
-      .replaceFirst('Toilet laki-laki', 'WC L')
-      .replaceFirst('Toilet Wanita', 'WC W')
-      .replaceFirst('Toilet Pria', 'WC P')
-      .replaceFirst('Toilet Difabel', 'WC Dif.')
-      .replaceFirst('Toilet ', 'WC ')
-      .replaceFirst('Tangga ', 'Tg. ')
-      .replaceFirst('Mushola ', 'Mus. ')
-      .replaceFirst('Dapur & Ruang Makan', 'Dapur')
-      .replaceFirst('Kamar Tidur', 'Kamar')
-      .replaceFirst('Kamar Mandi', 'KM')
-      .replaceFirst('Ruang Tamu', 'R. Tamu')
-      .replaceFirst('Teras Depan', 'Teras');
-}
+String compactPlaceLabel(Place place) => compactRoomLabel(place.id, place.name);
 
 class FloorPage extends StatefulWidget {
   const FloorPage({
@@ -68,7 +49,7 @@ class FloorPage extends StatefulWidget {
   final IndoorStop? initialDestinationStop;
   final bool openDirectionOnStart;
   final ConfirmedPlace? confirmed;
-  final ValueChanged<ConfirmedPlace> onConfirm;
+  final ValueChanged<ConfirmedPlace?> onConfirm;
   final ValueChanged<CampusFloor> onFloor;
   final ValueChanged<CampusFloor>? onFloorUpdated;
   final Instruments sensors;
@@ -249,6 +230,7 @@ class _FloorPageState extends State<FloorPage> {
   }
 
   void _applyUpdatedFloor(CampusFloor updated) {
+    if (!mounted) return;
     final nextFloors = [
       for (final f in building.floors) f.number == updated.number ? updated : f,
     ];
@@ -259,14 +241,26 @@ class _FloorPageState extends State<FloorPage> {
         floors: nextFloors,
       );
       floor = updated;
+      if (kindFilter != null &&
+          !floor.places.any((p) => p.kind == kindFilter)) {
+        kindFilter = null;
+      }
     });
+    final current = confirmed;
+    if (current != null && current.floor == updated.number) {
+      final pin = updated.places.where((p) => p.id == current.id).firstOrNull;
+      confirmed = pin == null
+          ? null
+          : (floor: updated.number, id: pin.id, name: pin.name);
+      if (confirmed != current) widget.onConfirm(confirmed);
+    }
     widget.onFloor(updated);
     widget.onFloorUpdated?.call(updated);
   }
 
   Future<void> _editRoomMetadata(Place place) async {
-    final nameCtrl = TextEditingController(text: place.name);
-    final descCtrl = TextEditingController(text: place.description ?? '');
+    var name = place.name;
+    var desc = place.description ?? '';
     var selectedKind = place.kind;
 
     final result = await showDialog<({String action, String name, String kind, String desc})>(
@@ -279,13 +273,15 @@ class _FloorPageState extends State<FloorPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextField(
-                  controller: nameCtrl,
+                TextFormField(
+                  initialValue: place.name,
+                  onChanged: (value) => setDlg(() => name = value),
                   decoration: const InputDecoration(labelText: 'Nama ruang'),
                 ),
                 const SizedBox(height: 10),
-                TextField(
-                  controller: descCtrl,
+                TextFormField(
+                  initialValue: place.description ?? '',
+                  onChanged: (value) => desc = value,
                   maxLines: 3,
                   maxLength: 240,
                   decoration: const InputDecoration(
@@ -333,23 +329,20 @@ class _FloorPageState extends State<FloorPage> {
               child: const Text('Batal'),
             ),
             FilledButton(
-              onPressed: () {
-                if (nameCtrl.text.trim().isEmpty) return;
-                Navigator.pop(ctx, (
-                  action: 'save',
-                  name: nameCtrl.text.trim(),
-                  kind: selectedKind,
-                  desc: descCtrl.text.trim(),
-                ));
-              },
+              onPressed: name.trim().isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, (
+                      action: 'save',
+                      name: name.trim(),
+                      kind: selectedKind,
+                      desc: desc.trim(),
+                    )),
               child: const Text('Simpan'),
             ),
           ],
         ),
       ),
     );
-    nameCtrl.dispose();
-    descCtrl.dispose();
     if (!mounted || result == null) return;
 
     final bId = widget.buildingId ?? 'its-tower-2';
@@ -374,49 +367,53 @@ class _FloorPageState extends State<FloorPage> {
         ),
       );
       if (confirm != true || !mounted) return;
+    }
+
+    final original = floor;
+    final deleted = result.action == 'delete';
+    try {
       await PlaceMetadataOverrideStore.saveOverride(
         buildingId: bId,
-        floorNumber: floor.number,
+        floorNumber: original.number,
         placeId: place.id,
-        deleted: true,
+        name: result.name,
+        kind: result.kind,
+        description: result.desc,
+        deleted: deleted,
       );
-      final updated = floor.copyWith(
-        places: [for (final p in floor.places) if (p.id != place.id) p],
-      );
-      _applyUpdatedFloor(updated);
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${place.name} dihapus dari lantai ${floor.number}.')),
+          const SnackBar(
+            content: Text('Perubahan ruang belum tersimpan di perangkat.'),
+          ),
         );
       }
       return;
     }
-
-    await PlaceMetadataOverrideStore.saveOverride(
-      buildingId: bId,
-      floorNumber: floor.number,
-      placeId: place.id,
-      name: result.name,
-      kind: result.kind,
-      description: result.desc,
-    );
+    if (!mounted || floor != original) return;
     final updatedPlaces = [
       for (final p in floor.places)
-        p.id == place.id
-            ? p.copyWith(
-                name: result.name,
-                kind: result.kind,
-                description: result.desc.isEmpty ? null : result.desc,
-                clearDescription: result.desc.isEmpty,
-              )
-            : p,
+        if (p.id != place.id)
+          p
+        else if (!deleted)
+          p.copyWith(
+            name: result.name,
+            kind: result.kind,
+            description: result.desc,
+            clearDescription: result.desc.isEmpty,
+          ),
     ];
     _applyUpdatedFloor(floor.copyWith(places: updatedPlaces));
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Info ${result.name} diperbarui.')),
-      );
-    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          deleted
+              ? '${place.name} dihapus dari denah di perangkat ini.'
+              : 'Info ${result.name} tersimpan di perangkat ini.',
+        ),
+      ),
+    );
   }
 
   Future<void> openRoutePicker({
@@ -480,7 +477,8 @@ class _FloorPageState extends State<FloorPage> {
               if (search.isEmpty) return true;
               final q = search.toLowerCase();
               return s.name.toLowerCase().contains(q) ||
-                  s.id.toLowerCase().contains(q) ||
+                  (roomNumber(s.id, s.name)?.toLowerCase().contains(q) ??
+                      false) ||
                   'lantai ${s.floorNumber}'.contains(q);
             }).toList();
             return SafeArea(
@@ -708,13 +706,14 @@ class _FloorPageState extends State<FloorPage> {
     final hasDesc = p.description != null && p.description!.trim().isNotEmpty;
     final action = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
       backgroundColor: pal.cardSurface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (context) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(22, 4, 22, 22),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1008,6 +1007,7 @@ class _FloorPageState extends State<FloorPage> {
                   : Stack(
                       children: [
                         Positioned.fill(
+                          left: floorNumbers.length > 1 ? 58 : 0,
                           child: LayoutBuilder(
                             builder: (context, box) {
                               final w = math
@@ -1019,6 +1019,8 @@ class _FloorPageState extends State<FloorPage> {
                                   )
                                   .clamp(1.0, box.maxWidth);
                               final h = w * floor.length / floor.width;
+                              final pinWidth =
+                                  w * (floor.places.length > 18 ? 0.17 : 0.35);
                               final floorRoutePts =
                                   route?.polylineForFloor(floor.number) ??
                                   const <RoutePoint>[];
@@ -1308,9 +1310,9 @@ class _FloorPageState extends State<FloorPage> {
                                               place: p,
                                               left:
                                                   w * p.x / floor.width -
-                                                  w * 0.175,
+                                                  pinWidth / 2,
                                               top: h * p.y / floor.length - 16,
-                                              width: w * 0.35,
+                                              width: pinWidth,
                                               isConfirmed:
                                                   confirmed?.floor ==
                                                       floor.number &&
@@ -1345,16 +1347,21 @@ class _FloorPageState extends State<FloorPage> {
                         ),
                         if (floorNumbers.length > 1)
                           Positioned(
-                            left: 14,
-                            bottom: 14,
-                            child: ArahinFloorPillSwitcher(
-                              floors: floorNumbers,
-                              activeFloor: floor.number,
-                              onSelected: _switchFloor,
+                            left: 6,
+                            top: 4,
+                            bottom: 66,
+                            child: Align(
+                              alignment: Alignment.bottomLeft,
+                              child: ArahinFloorPillSwitcher(
+                                floors: floorNumbers,
+                                activeFloor: floor.number,
+                                onSelected: _switchFloor,
+                              ),
                             ),
                           ),
                         Positioned(
-                          right: 14,
+                          left: floorNumbers.length > 1 ? 12 : null,
+                          right: floorNumbers.length > 1 ? null : 14,
                           bottom: 14,
                           child: FloatingActionButton.small(
                             heroTag: 'floor_direction_fab',
@@ -1811,6 +1818,8 @@ class _FloorPinMarker extends StatelessWidget {
     final pal = ArahinPalette.of(context);
     final spec = roomKindSpec(place.kind);
     final highlight = isConfirmed || isRouteEndpoint;
+    final dense = floor.places.length > 18;
+    final numbered = roomNumber(place.id, place.name) != null;
     final bg = isConfirmed
         ? pal.terracotta
         : isRouteEndpoint
@@ -1835,7 +1844,10 @@ class _FloorPinMarker extends StatelessWidget {
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                padding: EdgeInsets.symmetric(
+                  horizontal: dense ? 4 : 7,
+                  vertical: 3,
+                ),
                 decoration: BoxDecoration(
                   color: bg,
                   borderRadius: BorderRadius.circular(999),
@@ -1879,17 +1891,19 @@ class _FloorPinMarker extends StatelessWidget {
                                 );
                         },
                       )
-                    else
+                    else if (!dense || !numbered)
                       Icon(spec.icon, size: 14, color: badgeColor),
-                    const SizedBox(width: 3),
-                    Text(
-                      compactPlaceLabel(place),
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12.5,
-                        color: fg,
+                    if (!dense || numbered) ...[
+                      if (!dense || isConfirmed) const SizedBox(width: 3),
+                      Text(
+                        compactPlaceLabel(place),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                          color: fg,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),

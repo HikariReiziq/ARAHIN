@@ -6,6 +6,7 @@ import 'building_footprint.dart';
 import 'campus.dart';
 import 'catalog.dart';
 import 'claim_building_page.dart';
+import 'management.dart' show signedInUser;
 import 'manual_building_picker.dart';
 import 'plan_drafts.dart';
 import 'plan_editor.dart';
@@ -47,11 +48,12 @@ class _BuildingPlansState extends State<BuildingPlans> {
   bool busy = false;
 
   bool get _canPublishLive =>
-      (widget.canPublish ?? (widget.owner && widget.client != null)) &&
-      widget.client != null;
+      widget.owner &&
+      widget.canPublish == true &&
+      signedInUser(widget.client) != null;
 
   bool get _canDeleteBuilding =>
-      widget.owner && currentPin.id != towerId && !_canPublishLive;
+      widget.owner && currentPin.id != towerId && widget.canPublish != true;
 
   BuildingFootprint? get _buildingFootprint {
     if (currentPin.footprintJson != null) {
@@ -89,6 +91,12 @@ class _BuildingPlansState extends State<BuildingPlans> {
       cloud = <Json>[];
     }
     return (cloud: cloud, drafts: drafts, hiddenBundled: hidden);
+  }
+
+  void _reload() {
+    setState(() {
+      data = load();
+    });
   }
 
   Future<void> action(Future<void> Function() fn) async {
@@ -266,7 +274,7 @@ class _BuildingPlansState extends State<BuildingPlans> {
     );
     if (submitted == true && mounted) {
       widget.onBuildingChanged?.call();
-      setState(() => data = load());
+      _reload();
     }
   }
 
@@ -303,17 +311,20 @@ class _BuildingPlansState extends State<BuildingPlans> {
       }
     }
     if (row == null && implementedFloor != null) {
-      final withOverrides = await PlaceMetadataOverrideStore.applyToFloor(
-        currentPin.id,
-        implementedFloor,
-      );
       row = await PlanLocalDraftStore.rowFromImplementedFloor(
         buildingId: currentPin.id,
         buildingName: currentPin.name,
-        floor: withOverrides,
+        floor: implementedFloor,
+      );
+    }
+    if (row != null) {
+      row = await PlaceMetadataOverrideStore.applyToEditorRow(
+        currentPin.id,
+        row,
       );
     }
     if (!mounted) return;
+    var draftSaved = false;
     final ok = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
@@ -322,14 +333,15 @@ class _BuildingPlansState extends State<BuildingPlans> {
           pin: currentPin,
           row: row,
           canPublish: _canPublishLive,
+          onDraftSaved: () => draftSaved = true,
           initialFootprint: _buildingFootprint,
           openRecommendOnStart: openRecommend,
         ),
       ),
     );
-    if (ok == true && mounted) {
+    if ((ok == true || draftSaved) && mounted) {
       widget.onBuildingChanged?.call();
-      setState(() => data = load());
+      _reload();
     }
   }
 
@@ -391,7 +403,7 @@ class _BuildingPlansState extends State<BuildingPlans> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Denah Lantai $floorNumber dihapus.')),
         );
-        setState(() => data = load());
+        _reload();
       }
     });
   }
@@ -577,7 +589,7 @@ class _BuildingPlansState extends State<BuildingPlans> {
                   if (snap.hasError)
                     TextButton.icon(
                       icon: const Icon(Icons.refresh),
-                      onPressed: () => setState(() => data = load()),
+                      onPressed: _reload,
                       label: const Text('Denah daring gagal dimuat · coba lagi'),
                     ),
                   if (numbers.isEmpty && snap.hasData)
@@ -664,7 +676,9 @@ class _BuildingPlansState extends State<BuildingPlans> {
                                   h,
                                 );
                               }
-                              if (mounted) setState(() => data = load());
+                              if (!mounted) return;
+                              widget.onBuildingChanged?.call();
+                              _reload();
                             },
                       icon: const Icon(Icons.restore_rounded, size: 18),
                       label: Text(

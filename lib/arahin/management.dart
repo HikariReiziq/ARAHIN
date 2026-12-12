@@ -270,11 +270,14 @@ class _ManagementPageState extends State<ManagementPage> {
   }
 
   Future<void> _deleteAccount() async {
-    final confirmCtrl = TextEditingController();
+    final id = userId;
+    if (id == null || signedInUser(client)?.id != id) return;
+    var confirmation = '';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Hapus akun permanen?'),
+        scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -283,8 +286,8 @@ class _ManagementPageState extends State<ManagementPage> {
               'Tindakan ini menghapus profil verifikasi, pengajuan klaim, dan akun Anda secara permanen. Ketik HAPUS untuk melanjutkan.',
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: confirmCtrl,
+            TextFormField(
+              onChanged: (value) => confirmation = value,
               textCapitalization: TextCapitalization.characters,
               decoration: const InputDecoration(hintText: 'Ketik HAPUS'),
             ),
@@ -298,22 +301,18 @@ class _ManagementPageState extends State<ManagementPage> {
           FilledButton(
             onPressed: () => Navigator.pop(
               ctx,
-              confirmCtrl.text.trim().toUpperCase() == 'HAPUS',
+              confirmation.trim().toUpperCase() == 'HAPUS',
             ),
             child: const Text('Hapus akun'),
           ),
         ],
       ),
     );
-    confirmCtrl.dispose();
-    if (ok != true || !mounted) return;
-    final id = userId;
+    if (ok != true || !mounted || signedInUser(client)?.id != id) return;
     await run(() async {
       await client.rpc<void>('arahin_delete_my_account');
-      if (id != null) {
-        await UserProfileRepository.clear(null, id);
-        ProfileAvatarCache.instance.clearUser(id);
-      }
+      await UserProfileRepository.clear(null, id);
+      ProfileAvatarCache.instance.clearUser(id);
       await client.auth.signOut(scope: SignOutScope.local);
       if (mounted) {
         setState(() => message = 'Akun Anda telah dihapus.');
@@ -1181,6 +1180,7 @@ class _ManagementPageState extends State<ManagementPage> {
                                           ? widget.building
                                           : null,
                                       owner: true,
+                                      canPublish: status == 'approved',
                                     ),
                                   ),
                                 );

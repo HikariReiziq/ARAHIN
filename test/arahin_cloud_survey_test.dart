@@ -133,6 +133,9 @@ void main() {
         MaterialApp(home: ClaimReviewPage(client: client)),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Perbarui'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
       expect(find.text('manager@example.test'), findsOneWidget);
       expect(find.textContaining('Pratinjau denah awal · L1'), findsOneWidget);
       await tester.tap(find.text('Setujui'));
