@@ -35,7 +35,8 @@ class ProfileAvatarCache extends ChangeNotifier {
     try {
       final bytes = await client.storage
           .from('profile-photos')
-          .download('$userId/avatar.png');
+          .download('$userId/avatar.png')
+          .timeout(const Duration(seconds: 5));
       final valid = looksLikeImage(bytes) ? bytes : null;
       _photos[userId] = valid;
       _loaded.add(userId);

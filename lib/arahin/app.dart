@@ -109,6 +109,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
   bool modeLoaded = false;
   int tab = 0;
   bool detail = false, foreground = true, sensorScreen = false;
+  bool _refreshingSession = false;
 
   bool get isManager => managerMode == true;
   int get settingsTabIndex => isManager ? 3 : 2;
@@ -125,8 +126,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     location.addListener(_maybeSwitchToNearbyBuilding);
-    unawaited(_loadPresetAndLocalBuildings());
-    unawaited(refreshPublishedFloors(towerId));
+    unawaited(_refreshBuildingsAndFloors(towerId));
     if (widget.client case final client?) {
       catalog = CampusCatalog(client)..addListener(catalogUpdated);
       unawaited(catalog!.refresh());
@@ -221,7 +221,8 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
             .from('indoor_plans')
             .select('floor_number,document')
             .eq('building_id', id)
-            .order('floor_number');
+            .order('floor_number')
+            .timeout(const Duration(seconds: 4));
         for (final row in rows) {
           final f = await PlaceMetadataOverrideStore.applyToFloor(
             id,
@@ -343,13 +344,30 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
     }
 
     if (nearestId != null && nearestId != activeId) {
-      activeId = nearestId!;
-      unawaited(refreshPublishedFloors(nearestId));
+      final targetId = nearestId!;
+      if (resolvedBuildings.containsKey(targetId)) {
+        focusBuilding(targetId);
+        unawaited(refreshPublishedFloors(targetId));
+      } else {
+        unawaited(
+          refreshPublishedFloors(targetId).then((_) {
+            if (mounted && !detail && resolvedBuildings.containsKey(targetId)) {
+              focusBuilding(targetId);
+            }
+          }),
+        );
+      }
     }
   }
 
   CampusBuilding? _bundledFor(String id) =>
       id == towerId ? widget.building : bundledExtras[id];
+
+  Future<void> _refreshBuildingsAndFloors([String? targetId]) async {
+    await _loadPresetAndLocalBuildings();
+    if (!mounted) return;
+    await refreshPublishedFloors(targetId);
+  }
 
   Future<void> refreshPublishedFloors([String? targetId]) async {
     final id = targetId ?? activeId;
@@ -504,9 +522,58 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
   }
 
   void checkManagerSession() {
-    if (mounted && isManager && signedInUser(widget.client) == null) {
-      unawaited(switchModeFromSettings(false));
+    if (!mounted || !isManager) return;
+    if (signedInUser(widget.client) != null) return;
+    final client = widget.client;
+    if (client != null && hasRecoverableSession(client)) {
+      if (_refreshingSession) return;
+      _refreshingSession = true;
+      unawaited(() async {
+        var revoked = false;
+        try {
+          await client.auth.refreshSession().timeout(const Duration(seconds: 4));
+        } on AuthException {
+          revoked = true;
+        } catch (_) {
+          // Temporarily offline: keep manager UI active for local drafts until
+          // connectivity returns; cloud publish still requires non-expired JWT.
+        } finally {
+          _refreshingSession = false;
+        }
+        if (mounted &&
+            isManager &&
+            (revoked || !hasRecoverableSession(client))) {
+          _exitManagerModeSafely();
+        }
+      }());
+      return;
     }
+    _exitManagerModeSafely();
+  }
+
+  void _exitManagerModeSafely() {
+    if (!mounted || !isManager) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !isManager) return;
+      if (detail) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+      setState(() {
+        managerMode = false;
+        tab = 0;
+        intro = false;
+        detail = false;
+      });
+      sync();
+      unawaited(() async {
+        try {
+          await (await SharedPreferences.getInstance()).setBool(
+            'arahin.managerMode',
+            false,
+          );
+        } catch (_) {}
+      }());
+    });
   }
 
   /// Opens pure Account & Identity Verification CRUD (decoupled from building
@@ -536,25 +603,28 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
   /// unclaimed).
   Future<void> manageBuilding(String buildingId) async {
     if (detail || widget.client == null) return;
-    final user = signedInUser(widget.client);
+    final user = sessionUserOfflineTolerant(widget.client);
     if (user == null) {
       await openProfile(loginOnly: true);
       return;
     }
+    final liveUser = signedInUser(widget.client);
     final pin = pinFor(buildingId);
     final isLocalOrBundled = localBuildingIds.contains(buildingId);
     var approved = false;
-    try {
-      final claimRow = await widget.client!
-          .from('building_claims')
-          .select('status')
-          .eq('building_id', buildingId)
-          .eq('applicant_id', user.id)
-          .maybeSingle()
-          .timeout(const Duration(seconds: 4));
-      approved = claimRow?['status'] == 'approved';
-    } catch (_) {
-      approved = false;
+    if (liveUser != null) {
+      try {
+        final claimRow = await widget.client!
+            .from('building_claims')
+            .select('status')
+            .eq('building_id', buildingId)
+            .eq('applicant_id', liveUser.id)
+            .maybeSingle()
+            .timeout(const Duration(seconds: 4));
+        approved = claimRow?['status'] == 'approved';
+      } catch (_) {
+        approved = false;
+      }
     }
     if (!mounted) return;
     detail = true;
@@ -572,7 +642,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
             owner: true,
             canPublish: approved,
             onBuildingChanged: () {
-              unawaited(_loadPresetAndLocalBuildings());
+              unawaited(_refreshBuildingsAndFloors(buildingId));
               unawaited(catalog?.refresh());
             },
           ),
@@ -607,7 +677,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
   /// delete the pin, and submit a claim in 1 tap when ready.
   Future<void> claimManualBuildingAt(LatLng initialCenter) async {
     if (detail || widget.client == null) return;
-    if (signedInUser(widget.client) == null) {
+    if (!hasRecoverableSession(widget.client)) {
       await openProfile(loginOnly: true);
       if (!mounted || signedInUser(widget.client) == null) return;
     }
@@ -884,33 +954,36 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
 
   Future<void> editActiveMergedFloor() async {
     if (!mounted || detail || !isManager) return;
-    final user = signedInUser(widget.client);
+    final user = sessionUserOfflineTolerant(widget.client);
     if (user == null) {
       await openProfile(loginOnly: true);
       return;
     }
+    final liveUser = signedInUser(widget.client);
     detail = true;
     sync();
     var approved = false;
     Json? row = await PlanLocalDraftStore.loadDraft(activeId, floor.number);
-    try {
-      final claimRow = await widget.client!
-          .from('building_claims')
-          .select('status')
-          .eq('building_id', activeId)
-          .eq('applicant_id', user.id)
-          .maybeSingle()
-          .timeout(const Duration(seconds: 4));
-      approved = claimRow?['status'] == 'approved';
-      row ??= await widget.client!
-          .from('indoor_plans')
-          .select()
-          .eq('building_id', activeId)
-          .eq('floor_number', floor.number)
-          .maybeSingle()
-          .timeout(const Duration(seconds: 4));
-    } catch (_) {
-      approved = false;
+    if (liveUser != null) {
+      try {
+        final claimRow = await widget.client!
+            .from('building_claims')
+            .select('status')
+            .eq('building_id', activeId)
+            .eq('applicant_id', liveUser.id)
+            .maybeSingle()
+            .timeout(const Duration(seconds: 4));
+        approved = claimRow?['status'] == 'approved';
+        row ??= await widget.client!
+            .from('indoor_plans')
+            .select()
+            .eq('building_id', activeId)
+            .eq('floor_number', floor.number)
+            .maybeSingle()
+            .timeout(const Duration(seconds: 4));
+      } catch (_) {
+        approved = false;
+      }
     }
     row ??= await PlanLocalDraftStore.rowFromImplementedFloor(
       buildingId: activeId,
@@ -1127,11 +1200,20 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     if (!modeLoaded) {
-      return const Scaffold(body: Center(child: _ArahinSplash()));
+      return const Scaffold(
+        key: ValueKey('shell-splash'),
+        body: Center(child: _ArahinSplash()),
+      );
     }
-    if (sensorSetup) return SensorCheck(onContinue: finishSetup);
+    if (sensorSetup) {
+      return SensorCheck(
+        key: const ValueKey('shell-sensor-setup'),
+        onContinue: finishSetup,
+      );
+    }
     if (managerMode == null || intro) {
       return OnboardingFlow(
+        key: const ValueKey('shell-onboarding'),
         initialStage: managerMode == null
             ? OnboardingStage.welcome
             : OnboardingStage.roleSummary,
@@ -1152,8 +1234,11 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
     final manualStartCenter = currentPos != null && location.fresh
         ? LatLng(currentPos.latitude, currentPos.longitude)
         : activeBuilding.center;
+    final canOperateManagerLocal =
+        isManager && hasRecoverableSession(widget.client);
 
     return Scaffold(
+      key: ValueKey('shell-main-${isManager ? "mgr" : "vis"}'),
       appBar: showTopBar
           ? AppBar(
               title: Text(pageTitle),
@@ -1169,6 +1254,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
           : null,
       body: switch ((isManager, safeTab)) {
         (_, 0) => CampusMap(
+          key: const ValueKey('tab-map'),
           activeId: activeId,
           confirmed: confirmed,
           browse: (id) => browse(pinFor(id)),
@@ -1176,13 +1262,9 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
           presetPins: presetPins,
           localBuildingIds: localBuildingIds,
           extraOverlays: _buildExtraOverlays(),
-          manage: isManager && signedInUser(widget.client) != null
-              ? manageBuilding
-              : null,
+          manage: canOperateManagerLocal ? manageBuilding : null,
           onClaimManualBuilding:
-              isManager && signedInUser(widget.client) != null
-              ? claimManualBuildingAt
-              : null,
+              canOperateManagerLocal ? claimManualBuildingAt : null,
           onFocusBuilding: focusBuilding,
           building: activeBuilding,
           floor: floor,
@@ -1191,9 +1273,8 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
           openFloor: openFloor,
           onPlace: openFloor,
           onFloorChanged: (f) => setState(() => floor = f),
-          onEditMergedFloor: isManager && signedInUser(widget.client) != null
-              ? editActiveMergedFloor
-              : null,
+          onEditMergedFloor:
+              canOperateManagerLocal ? editActiveMergedFloor : null,
           onOpenDirection: () => openFloor(null, true),
           onOpenSearch: () {
             setState(() => tab = directoryTabIndex);
@@ -1203,6 +1284,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
           onOpenSensors: openSensors,
         ),
         (true, 1) => MyBuildingsPage(
+          key: const ValueKey('tab-buildings'),
           client: widget.client,
           defaultBuilding: widget.building,
           bundledBuildings: bundledExtras,
@@ -1210,13 +1292,16 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
           initialMapCenter: manualStartCenter,
           onOpenFloor: showSelected,
           onChanged: () {
-            unawaited(_loadPresetAndLocalBuildings());
+            unawaited(_refreshBuildingsAndFloors());
             unawaited(catalog?.refresh());
-            unawaited(refreshPublishedFloors());
           },
         ),
-        (false, 1) || (true, 2) => _buildDirectoryTab(),
+        (false, 1) || (true, 2) => KeyedSubtree(
+          key: const ValueKey('tab-directory'),
+          child: _buildDirectoryTab(),
+        ),
         _ => SettingsPage(
+          key: const ValueKey('tab-settings'),
           client: widget.client,
           managerMode: isManager,
           autoOpen: location.autoOpen,

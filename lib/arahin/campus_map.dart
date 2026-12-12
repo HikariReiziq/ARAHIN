@@ -332,7 +332,7 @@ class _CampusMapState extends State<CampusMap> {
     final floorNumbers = [for (final f in widget.building.floors) f.number];
 
     return ListenableBuilder(
-      listenable: Listenable.merge([loc, widget.sensors]),
+      listenable: loc,
       builder: (context, _) {
         final distanceToActive = alignment == null
             ? null
@@ -360,7 +360,6 @@ class _CampusMapState extends State<CampusMap> {
         final isSmallHouse = floor.width <= 12.0 || floor.length <= 16.0;
 
         final pos = loc.last;
-        final bearing = widget.sensors.trueBearing(loc);
         final isFarFromActive =
             pos != null &&
             loc.fresh &&
@@ -377,6 +376,7 @@ class _CampusMapState extends State<CampusMap> {
           children: [
             Positioned.fill(
               child: FlutterMap(
+                key: const ValueKey('campus-flutter-map'),
                 mapController: controller,
                 options: MapOptions(
                   onMapReady: () {
@@ -386,8 +386,13 @@ class _CampusMapState extends State<CampusMap> {
                   onPositionChanged: (camera, gesture) {
                     viewportCenter = camera.center;
                     if (gesture) interacted = true;
-                    if ((camera.zoom - currentZoom).abs() >= 0.25 && mounted) {
-                      setState(() => currentZoom = camera.zoom);
+                    final nextZoom = camera.zoom;
+                    if ((nextZoom - currentZoom).abs() >= 0.25 && mounted) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted && (nextZoom - currentZoom).abs() >= 0.25) {
+                          setState(() => currentZoom = nextZoom);
+                        }
+                      });
                     }
                   },
                   initialCenter:
@@ -400,6 +405,7 @@ class _CampusMapState extends State<CampusMap> {
                 ),
                 children: [
                   TileLayer(
+                    key: const ValueKey('campus-osm-tiles'),
                     urlTemplate:
                         'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                     userAgentPackageName: 'id.arahin.campus',
@@ -415,6 +421,7 @@ class _CampusMapState extends State<CampusMap> {
                     },
                   ),
                   CircleLayer(
+                    key: const ValueKey('campus-radius-circle'),
                     circles: [
                       if (alignment != null && showMergedIndoor)
                         CircleMarker(
@@ -430,6 +437,7 @@ class _CampusMapState extends State<CampusMap> {
                   if (visibleExtraOverlays.isNotEmpty ||
                       (alignment != null && showMergedIndoor))
                     OverlayImageLayer(
+                      key: const ValueKey('campus-indoor-overlays'),
                       overlayImages: [
                         for (final extra in visibleExtraOverlays)
                           RotatedOverlayImage(
@@ -450,6 +458,7 @@ class _CampusMapState extends State<CampusMap> {
                       ],
                     ),
                   PolygonLayer(
+                    key: const ValueKey('campus-overlay-borders'),
                     polygons: [
                       for (final extra in visibleExtraOverlays)
                         Polygon(
@@ -478,10 +487,12 @@ class _CampusMapState extends State<CampusMap> {
                     ],
                   ),
                   MarkerLayer(
+                    key: const ValueKey('campus-pins-layer'),
                     markers: [
                       for (final pin in allPins)
                         if (!mergedBuildingIds.contains(pin.id))
                           Marker(
+                            key: ValueKey('bpin-${pin.id}'),
                             point: pin.center,
                             width: currentZoom >= 17.2 ? 128 : 54,
                             height: currentZoom >= 17.2 ? 68 : 54,
@@ -503,6 +514,7 @@ class _CampusMapState extends State<CampusMap> {
                       // Compact focus-switch badge on adjacent overlaid buildings
                       for (final extra in visibleExtraOverlays)
                         Marker(
+                          key: ValueKey('extra-${extra.buildingId}'),
                           point: extra.floor.alignment!.at(0.5, -0.08),
                           width: 136,
                           height: 28,
@@ -558,6 +570,9 @@ class _CampusMapState extends State<CampusMap> {
                           (!isSmallHouse || currentZoom >= 20.0))
                         for (final p in floor.places)
                           Marker(
+                            key: ValueKey(
+                              'rpin-${widget.activeId}-${floor.number}-${p.id}',
+                            ),
                             point: alignment.at(
                               p.x / floor.width,
                               p.y / floor.length,
@@ -589,9 +604,10 @@ class _CampusMapState extends State<CampusMap> {
                           ),
                     ],
                   ),
-                  if (pos != null && loc.fresh)
-                    CircleLayer(
-                      circles: [
+                  CircleLayer(
+                    key: const ValueKey('campus-gps-accuracy'),
+                    circles: [
+                      if (pos != null && loc.fresh)
                         CircleMarker(
                           point: LatLng(pos.latitude, pos.longitude),
                           radius: pos.accuracy,
@@ -600,33 +616,41 @@ class _CampusMapState extends State<CampusMap> {
                           borderColor: const Color(0xff1E60A8),
                           borderStrokeWidth: 1.2,
                         ),
-                      ],
-                    ),
-                  if (pos != null && loc.fresh)
-                    MarkerLayer(
-                      markers: [
+                    ],
+                  ),
+                  MarkerLayer(
+                    key: const ValueKey('campus-gps-dot'),
+                    markers: [
+                      if (pos != null && loc.fresh)
                         Marker(
+                          key: const ValueKey('gps-user-dot'),
                           point: LatLng(pos.latitude, pos.longitude),
                           width: 40,
                           height: 40,
-                          child: Semantics(
-                            label: 'Posisi perangkat',
-                            child: bearing == null
-                                ? Icon(
-                                    Icons.my_location_rounded,
-                                    color: pal.gpsBlue,
-                                  )
-                                : Transform.rotate(
-                                    angle: bearing * math.pi / 180,
-                                    child: Icon(
-                                      Icons.navigation_rounded,
-                                      color: pal.gpsBlue,
-                                    ),
-                                  ),
+                          child: ListenableBuilder(
+                            listenable: widget.sensors,
+                            builder: (context, _) {
+                              final bearing = widget.sensors.trueBearing(loc);
+                              return Semantics(
+                                label: 'Posisi perangkat',
+                                child: bearing == null
+                                    ? Icon(
+                                        Icons.my_location_rounded,
+                                        color: pal.gpsBlue,
+                                      )
+                                    : Transform.rotate(
+                                        angle: bearing * math.pi / 180,
+                                        child: Icon(
+                                          Icons.navigation_rounded,
+                                          color: pal.gpsBlue,
+                                        ),
+                                      ),
+                              );
+                            },
                           ),
                         ),
-                      ],
-                    ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -1255,8 +1279,9 @@ class _BuildingPinButton extends StatelessWidget {
         ? pal.terracotta
         : pal.ink;
 
-    return Tooltip(
-      message: tooltip,
+    return Semantics(
+      label: tooltip,
+      button: true,
       child: InkWell(
         onTap: onPressed,
         borderRadius: BorderRadius.circular(16),
@@ -1342,8 +1367,9 @@ class _MergedRoomPin extends StatelessWidget {
     if (forceIconOnly || (compact && !numbered)) {
       final box = dense ? 22.0 : 24.0;
       return Center(
-        child: Tooltip(
-          message: place.name,
+        child: Semantics(
+          label: place.name,
+          button: true,
           child: Material(
             color: confirmed ? pal.terracotta : spec.color,
             shape: RoundedRectangleBorder(
@@ -1370,8 +1396,9 @@ class _MergedRoomPin extends StatelessWidget {
     }
 
     return Center(
-      child: Tooltip(
-        message: place.name,
+      child: Semantics(
+        label: place.name,
+        button: true,
         child: Material(
           color: confirmed ? pal.terracotta : Colors.white,
           shape: RoundedRectangleBorder(

@@ -59,7 +59,9 @@ class _SettingsPageState extends State<SettingsPage> {
       return;
     }
     try {
-      final admin = await widget.client!.rpc<bool>('arahin_is_superadmin');
+      final admin = await widget.client!
+          .rpc<bool>('arahin_is_superadmin')
+          .timeout(const Duration(seconds: 4));
       if (mounted) setState(() => isSuperadmin = admin);
     } catch (_) {
       if (mounted) setState(() => isSuperadmin = false);
@@ -70,7 +72,8 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final p = ArahinPalette.of(context);
     final text = Theme.of(context).textTheme;
-    final user = signedInUser(widget.client);
+    final user = sessionUserOfflineTolerant(widget.client);
+    final offlineSession = user != null && signedInUser(widget.client) == null;
     final email = user?.email;
     final roleLabel = isSuperadmin
         ? 'Superadmin'
@@ -137,6 +140,8 @@ class _SettingsPageState extends State<SettingsPage> {
                                 child: Text(
                                   user == null
                                       ? 'Masuk atau daftar'
+                                      : offlineSession
+                                      ? 'Sesi offline · sinkron saat online'
                                       : 'Profil & verifikasi',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,

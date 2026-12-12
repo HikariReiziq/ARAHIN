@@ -202,6 +202,7 @@ class _ManualBuildingPickerPageState extends State<ManualBuildingPickerPage> {
     ('Gedung 25x18', 25.0, 18.0),
   ];
 
+  final MapController _mapController = MapController();
   late final TextEditingController nameCtrl = TextEditingController(
     text: widget.existing?.name ?? '',
   );
@@ -233,6 +234,7 @@ class _ManualBuildingPickerPageState extends State<ManualBuildingPickerPage> {
 
   @override
   void dispose() {
+    _mapController.dispose();
     nameCtrl.dispose();
     addressCtrl.dispose();
     super.dispose();
@@ -357,6 +359,8 @@ class _ManualBuildingPickerPageState extends State<ManualBuildingPickerPage> {
             child: Stack(
               children: [
                 FlutterMap(
+                  key: const ValueKey('manual-picker-map'),
+                  mapController: _mapController,
                   options: MapOptions(
                     initialCenter: center,
                     initialZoom: 19.5,
@@ -365,12 +369,14 @@ class _ManualBuildingPickerPageState extends State<ManualBuildingPickerPage> {
                   ),
                   children: [
                     TileLayer(
+                      key: const ValueKey('manual-picker-tiles'),
                       urlTemplate:
                           'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                       userAgentPackageName: 'id.arahin.campus',
                       maxNativeZoom: 19,
                     ),
                     PolygonLayer(
+                      key: const ValueKey('manual-picker-polygon'),
                       polygons: [
                         Polygon(
                           points: corners,
@@ -381,8 +387,10 @@ class _ManualBuildingPickerPageState extends State<ManualBuildingPickerPage> {
                       ],
                     ),
                     MarkerLayer(
+                      key: const ValueKey('manual-picker-markers'),
                       markers: [
                         Marker(
+                          key: const ValueKey('manual-picker-center'),
                           point: center,
                           width: 40,
                           height: 40,
@@ -395,6 +403,7 @@ class _ManualBuildingPickerPageState extends State<ManualBuildingPickerPage> {
                         if (cornerMode)
                           for (var i = 0; i < 3; i++)
                             Marker(
+                              key: ValueKey('manual-picker-corner-$i'),
                               point: [fp.topLeft, fp.topRight, fp.bottomLeft][i],
                               width: 40,
                               height: 40,

@@ -343,12 +343,14 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
                     ),
                     children: [
                       TileLayer(
+                        key: const ValueKey('align-tiles'),
                         urlTemplate:
                             'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                         userAgentPackageName: 'id.arahin.campus',
                         maxNativeZoom: 19,
                       ),
                       PolygonLayer(
+                        key: const ValueKey('align-footprint'),
                         polygons: [
                           if (activeFootprint != null &&
                               activeFootprint!.polygonLatLng.length >= 3)
@@ -361,6 +363,7 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
                         ],
                       ),
                       CircleLayer(
+                        key: const ValueKey('align-radius'),
                         circles: [
                           CircleMarker(
                             point: overlayCenter,
@@ -373,6 +376,7 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
                         ],
                       ),
                       OverlayImageLayer(
+                        key: const ValueKey('align-overlay'),
                         overlayImages: [
                           if (!degenerate)
                             RotatedOverlayImage(
@@ -385,9 +389,11 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
                         ],
                       ),
                       MarkerLayer(
+                        key: const ValueKey('align-markers'),
                         markers: [
                           // Top-edge indicator slightly outside top edge so small plans stay uncovered
                           Marker(
+                            key: const ValueKey('align-top-badge'),
                             point: align.at(0.5, -0.14),
                             width: 56,
                             height: 24,
@@ -415,6 +421,7 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
                           if (!boxAdjustMode)
                             for (var i = 0; i < 3; i++)
                               Marker(
+                                key: ValueKey('align-corner-$i'),
                                 point: points[i],
                                 width: 44,
                                 height: 44,

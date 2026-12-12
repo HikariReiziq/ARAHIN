@@ -82,7 +82,8 @@ class _BuildingPlansState extends State<BuildingPlans> {
               ?.from('indoor_plans')
               .select('floor_number,name,revision')
               .eq('building_id', currentPin.id)
-              .order('floor_number') ??
+              .order('floor_number')
+              .timeout(const Duration(seconds: 4)) ??
           <Json>[];
     } catch (_) {
       cloud = <Json>[];
@@ -95,7 +96,8 @@ class _BuildingPlansState extends State<BuildingPlans> {
     setState(() => busy = true);
     try {
       await fn();
-    } catch (_) {
+    } catch (e) {
+      debugPrint('BuildingPlans action error: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -131,22 +133,27 @@ class _BuildingPlansState extends State<BuildingPlans> {
     if (updated == null || !mounted) return;
     await action(() async {
       await CustomBuildingStore.save(updated);
-      if (widget.client != null) {
+      final liveSession = widget.client?.auth.currentSession;
+      if (widget.client != null &&
+          liveSession != null &&
+          !liveSession.isExpired) {
         try {
-          await widget.client!.rpc<void>(
-            'arahin_update_building_info',
-            params: {
-              'target_id': updated.id,
-              'target_name': updated.name,
-              'target_category': updated.category,
-              'target_address': updated.address,
-              'target_lat': updated.center.latitude,
-              'target_lon': updated.center.longitude,
-              'target_footprint': updated.alignmentJson.isEmpty
-                  ? null
-                  : updated.alignmentJson,
-            },
-          );
+          await widget.client!
+              .rpc<void>(
+                'arahin_update_building_info',
+                params: {
+                  'target_id': updated.id,
+                  'target_name': updated.name,
+                  'target_category': updated.category,
+                  'target_address': updated.address,
+                  'target_lat': updated.center.latitude,
+                  'target_lon': updated.center.longitude,
+                  'target_footprint': updated.alignmentJson.isEmpty
+                      ? null
+                      : updated.alignmentJson,
+                },
+              )
+              .timeout(const Duration(seconds: 4));
         } catch (_) {}
       }
       widget.onBuildingChanged?.call();
@@ -184,12 +191,17 @@ class _BuildingPlansState extends State<BuildingPlans> {
     );
     if (confirm != true || !mounted) return;
     await action(() async {
-      if (widget.client != null) {
+      final liveSession = widget.client?.auth.currentSession;
+      if (widget.client != null &&
+          liveSession != null &&
+          !liveSession.isExpired) {
         try {
-          await widget.client!.rpc<void>(
-            'arahin_cancel_my_claim',
-            params: {'target_building': currentPin.id},
-          );
+          await widget.client!
+              .rpc<void>(
+                'arahin_cancel_my_claim',
+                params: {'target_building': currentPin.id},
+              )
+              .timeout(const Duration(seconds: 4));
         } catch (_) {}
       }
       await CustomBuildingStore.delete(currentPin.id);
@@ -278,12 +290,17 @@ class _BuildingPlansState extends State<BuildingPlans> {
 
     Json? row = localDraft;
     if (row == null && cloudMeta != null && widget.client != null) {
-      row = await widget.client!
-          .from('indoor_plans')
-          .select()
-          .eq('building_id', currentPin.id)
-          .eq('floor_number', cloudMeta['floor_number'])
-          .single();
+      try {
+        row = await widget.client!
+            .from('indoor_plans')
+            .select()
+            .eq('building_id', currentPin.id)
+            .eq('floor_number', cloudMeta['floor_number'])
+            .single()
+            .timeout(const Duration(seconds: 4));
+      } catch (_) {
+        if (implementedFloor == null) rethrow;
+      }
     }
     if (row == null && implementedFloor != null) {
       final withOverrides = await PlaceMetadataOverrideStore.applyToFloor(
@@ -360,7 +377,8 @@ class _BuildingPlansState extends State<BuildingPlans> {
             .from('indoor_plans')
             .delete()
             .eq('building_id', currentPin.id)
-            .eq('floor_number', floorNumber);
+            .eq('floor_number', floorNumber)
+            .timeout(const Duration(seconds: 4));
       }
       if (hasBundled && !hasDraft && !hasCloud) {
         await PlaceMetadataOverrideStore.hideBundledFloor(
@@ -394,18 +412,21 @@ class _BuildingPlansState extends State<BuildingPlans> {
       );
     }
     if (cloud && widget.client != null) {
-      final result = await widget.client!
-          .from('indoor_plans')
-          .select('floor_number,document')
-          .eq('building_id', currentPin.id)
-          .order('floor_number');
-      for (final row in result) {
-        final f = await PlaceMetadataOverrideStore.applyToFloor(
-          currentPin.id,
-          publishedFloor(row),
-        );
-        floors[f.number] = f;
-      }
+      try {
+        final result = await widget.client!
+            .from('indoor_plans')
+            .select('floor_number,document')
+            .eq('building_id', currentPin.id)
+            .order('floor_number')
+            .timeout(const Duration(seconds: 4));
+        for (final row in result) {
+          final f = await PlaceMetadataOverrideStore.applyToFloor(
+            currentPin.id,
+            publishedFloor(row),
+          );
+          floors[f.number] = f;
+        }
+      } catch (_) {}
     }
     if (widget.owner) {
       for (final draft in drafts) {

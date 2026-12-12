@@ -111,6 +111,7 @@ class _PlanEditorState extends State<PlanEditor> {
   bool showGrid = true, snapGrid = true, showPins = true;
   double baseOpacity = 0.45;
   bool busy = false, rendering = false, hidePins = false, _closing = false;
+  bool publishFailed = false;
   String? message;
 
   // Marquee multi-select rectangle in canvas local coordinates
@@ -796,6 +797,7 @@ class _PlanEditorState extends State<PlanEditor> {
     if (busy) return;
     setState(() {
       busy = true;
+      publishFailed = false;
       message = null;
     });
     try {
@@ -803,12 +805,25 @@ class _PlanEditorState extends State<PlanEditor> {
     } on FormatException catch (e) {
       if (mounted) setState(() => message = e.message);
     } on PostgrestException catch (e) {
+      debugPrint(
+        'PlanEditor PostgrestException: code=${e.code} message=${e.message} details=${e.details}',
+      );
       if (mounted) {
-        setState(
-          () => message = e.code == '23505'
-              ? 'Nomor lantai sudah dipakai. Buka lantai tersebut untuk mengedit.'
-              : 'Denah belum terbit di server. Kamu tetap dapat menyimpannya sebagai draf lokal.',
-        );
+        setState(() {
+          publishFailed = true;
+          message = switch (e.code) {
+            '23505' =>
+              'Nomor lantai sudah dipakai. Buka lantai tersebut untuk mengedit.',
+            '42501' =>
+              'Izin penerbitan server ditolak. Ketuk Simpan draf agar perubahan tidak hilang.',
+            '23514' =>
+              'Format atau ukuran denah melewati batas server. Ketuk Simpan draf atau perkecil gambar.',
+            'PGRST205' =>
+              'Tabel denah di server belum siap. Ketuk Simpan draf untuk menyimpan sementara.',
+            _ =>
+              'Denah belum terbit di server. Ketuk Simpan draf agar perubahan tetap tersimpan.',
+          };
+        });
       }
     } catch (e) {
       debugPrint('PlanEditor action error: $e');
@@ -844,13 +859,16 @@ class _PlanEditorState extends State<PlanEditor> {
     };
   }
 
-  Future<void> saveLocalDraftOnly() async {
+  Future<void> saveLocalDraftOnly({bool closeOnSave = false}) async {
     final title = name.text.trim();
     final number = int.tryParse(floor.text.trim());
     if (title.isEmpty || number == null || number < -20 || number > 300) {
       throw const FormatException(
         'Isi nama denah dan nomor lantai antara -20 dan 300.',
       );
+    }
+    if (title.length > 80) {
+      throw const FormatException('Nama denah maksimal 80 karakter.');
     }
     setState(() {
       selectedIds.clear();
@@ -870,7 +888,13 @@ class _PlanEditorState extends State<PlanEditor> {
       document: document,
     );
     if (!mounted) return;
+    if (closeOnSave) {
+      _closing = true;
+      Navigator.pop(context, true);
+      return;
+    }
     setState(() {
+      publishFailed = false;
       message = syncedCloud
           ? 'Draf Lantai $number tersimpan di database akun dan siap dipilih saat pengajuan klaim.'
           : 'Draf Lantai $number tersimpan di perangkat dan siap dipilih saat pengajuan klaim.';
@@ -883,6 +907,9 @@ class _PlanEditorState extends State<PlanEditor> {
       throw const FormatException(
         'Isi nama denah dan nomor lantai antara -20 dan 300.',
       );
+    }
+    if (title.length > 80) {
+      throw const FormatException('Nama denah maksimal 80 karakter.');
     }
     if (elements.isEmpty && base == null) {
       throw const FormatException(
@@ -986,10 +1013,25 @@ class _PlanEditorState extends State<PlanEditor> {
     final table = widget.client!.from('indoor_plans');
     final data = {'name': title, 'document': document};
     if (!_hasExistingCloudRow) {
-      await table.upsert(
-        {...data, 'building_id': widget.pin.id, 'floor_number': number},
-        onConflict: 'building_id,floor_number',
-      );
+      // Use plain INSERT first so PostgreSQL does not require column-level
+      // UPDATE privileges on primary key columns (building_id, floor_number).
+      // Fall back to column-scoped UPDATE only if the floor already exists.
+      try {
+        await table
+            .insert({
+              ...data,
+              'building_id': widget.pin.id,
+              'floor_number': number,
+            })
+            .timeout(const Duration(seconds: 12));
+      } on PostgrestException catch (e) {
+        if (e.code != '23505') rethrow;
+        await table
+            .update(data)
+            .eq('building_id', widget.pin.id)
+            .eq('floor_number', number)
+            .timeout(const Duration(seconds: 12));
+      }
     } else {
       final updated = await table
           .update(data)
@@ -997,7 +1039,8 @@ class _PlanEditorState extends State<PlanEditor> {
           .eq('floor_number', number)
           .eq('revision', widget.row!['revision'])
           .select('revision')
-          .maybeSingle();
+          .maybeSingle()
+          .timeout(const Duration(seconds: 12));
       if (updated == null) {
         throw const FormatException(
           'Versi lantai berubah. Buka kembali lantai sebelum mengedit.',
@@ -1457,13 +1500,37 @@ class _PlanEditorState extends State<PlanEditor> {
                     Expanded(
                       child: Text(
                         message!,
-                        maxLines: 2,
+                        maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ),
+                    if (publishFailed && !widget.draftMode) ...[
+                      const SizedBox(width: 6),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          foregroundColor: p.forest,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          minimumSize: const Size(0, 34),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: busy
+                            ? null
+                            : () => run(
+                                () => saveLocalDraftOnly(closeOnSave: true),
+                              ),
+                        child: const Text('Simpan draf'),
+                      ),
+                    ],
+                    const SizedBox(width: 4),
                     InkWell(
-                      onTap: () => setState(() => message = null),
+                      onTap: () => setState(() {
+                        message = null;
+                        publishFailed = false;
+                      }),
                       child: Icon(Icons.close_rounded, size: 16, color: p.mutedInk),
                     ),
                   ],
@@ -2827,10 +2894,30 @@ class _PlanPreviewPageState extends State<_PlanPreviewPage> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Denah akan tersimpan di draf akun Anda sehingga langsung muncul di peta dan siap dipilih saat mengajukan klaim bangunan (tidak perlu unduh atau unggah ulang PNG).',
+              widget.canPublish && !widget.draftMode
+                  ? 'Tentukan arah Utara dan posisi denah di peta sebelum menerbitkan ke pengunjung, atau simpan sebagai draf terlebih dahulu.'
+                  : 'Denah akan tersimpan di draf akun Anda sehingga langsung muncul di peta dan siap dipilih saat mengajukan klaim bangunan (tidak perlu unduh atau unggah ulang PNG).',
               style: Theme.of(context).textTheme.bodySmall,
             ),
-            if (!widget.draftMode && hasConfirmedDir) ...[
+            if (!widget.draftMode && widget.canPublish) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.save_outlined),
+                label: Text(
+                  hasConfirmedDir
+                      ? 'Simpan draf tanpa ubah arah peta'
+                      : 'Pasang ke peta & simpan sebagai draf',
+                ),
+                onPressed: _openingAlignment
+                    ? null
+                    : () => hasConfirmedDir
+                        ? Navigator.pop(context, (
+                            action: 'draft',
+                            alignment: widget.initialAlignment,
+                          ))
+                        : _alignAndFinish('draft'),
+              ),
+            ] else if (!widget.draftMode && hasConfirmedDir) ...[
               const SizedBox(height: 10),
               OutlinedButton.icon(
                 icon: const Icon(Icons.save_outlined),

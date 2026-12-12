@@ -4,6 +4,35 @@ Dokumen ini mencatat kronologi milestone, perubahan desain, perbaikan bug, dan a
 
 ---
 
+## [2026-12-12] Hotfix Penerbitan Lantai Baru `public.indoor_plans` (Fix `42501` `.upsert()`), Fallback Draf 1-Ketuk, & Urutan Refresh Cloud
+
+- **Akar Masalah:** Saat pengelola terverifikasi menerbitkan lantai baru di Tower 2 ITS (misalnya Lantai 1 memakai template `Gedung Kuliah (Lorong)`), `PlanEditor` mengirim `table.upsert(..., onConflict: 'building_id,floor_number')`. PostgREST menerjemahkannya ke `INSERT ... ON CONFLICT DO UPDATE SET building_id=..., floor_number=..., name=..., document=...`, yang ditolak PostgreSQL dengan `42501: permission denied for table indoor_plans` karena migrasi `0003` membatasi hak `UPDATE` hanya pada kolom `(name, document, revision)`. Selain itu, banner galat tidak menyediakan tombol simpan draf 1-ketuk, dan refresh lokal vs cloud di `app.dart` berjalan paralel.
+- **Perubahan:**
+  - **Penerbitan `INSERT` Murni + Fallback `PATCH` Terbatas Kolom (`plan_editor.dart`):** Mengganti `table.upsert(...)` menjadi `table.insert(...)` bertimeout 12 detik, dengan fallback `table.update({'name': title, 'document': document})` apabila kode `23505` (baris lantai sudah ada). Menambahkan validasi panjang judul `<= 80` karakter, logging diagnostik `PostgrestException`, pesan galat spesifik (`23505`, `42501`, `23514`, `PGRST205`), tombol 1-ketuk `Simpan draf` di banner galat, serta tombol sekunder `Pasang ke peta & simpan sebagai draf` di `_PlanPreviewPage` untuk pengelola.
+  - **Urutan Refresh Lantai (`app.dart`):** Menambahkan `_refreshBuildingsAndFloors()` agar `_loadPresetAndLocalBuildings()` selesai sebelum `refreshPublishedFloors()`, mencegah lantai baru cloud tertimpa refresh lokal.
+  - **Migrasi Pengamanan Trigger (`supabase/migrations/202612120008_fix_indoor_plans_publish.sql`, `supabase/README.md`):** Mengubah `arahin_private.advance_plan_revision()` menjadi `SECURITY DEFINER` dengan `pg_catalog.gen_random_uuid()`.
+- **Bukti Uji:**
+  - **Lokal:** `flutter analyze --no-pub --no-version-check` bersih (0 isu), **135/135 tes Flutter lulus** (termasuk 2 tes regresi baru di `test/arahin_plan_test.dart`: verifikasi `POST` murni tanpa `on_conflict`/`merge-duplicates`, fallback `23505 -> PATCH(name, document)`, serta penanganan `42501` + tombol 1-ketuk `Simpan draf`).
+  - **Perangkat Fisik Samsung Galaxy A54 (`SM-A546E`):** APK debug terbaru (`--dart-define-from-file=.env`) terpasang ulang via `adb install -r` dan diverifikasi langsung (peta menyatu Tower 2 ITS Lantai 7 bebas error pin `701`, transisi tab `Peta` <-> `Pengaturan` bebas `_dependents.isEmpty`, dan `adb logcat` bebas error).
+  - **APK Rilis Universal WhatsApp (Opsi 1):** `ARAHIN-release.apk` dibangun ulang dengan 0 kunci Gemini tertanam.
+  - **Belum dijalankan di server Supabase aktif:** Migrasi opsional `0008_fix_indoor_plans_publish.sql` siap dieksekusi di SQL Editor Supabase; tambah lantai baru (`INSERT`) sendiri sudah langsung bekerja tanpa menunggu migrasi tersebut.
+
+---
+
+## [2026-12-12] Hotfix Stabilitas Offline, Anti Red Screen Berantai (`_dependents.isEmpty` & `rendering/object.dart`), & Responsivitas CRUD Offline
+
+- **Latar Belakang Insiden:** Saat aplikasi dibiarkan hidup di latar belakang tanpa Wi-Fi dan berpindah lokasi fisik dari Rumah Hikari (`Jalan Ubud III`) ke Kampus ITS (`Tower 2 ITS`) lebih dari 1 jam, terjadi rangkaian gejala: crash merah `framework.dart:6286 '_dependents.isEmpty'`, kotak error `rendering/object.dart` pada pin `701`, pengguna mendadak terlempar ke mode Pengunjung, dan aksi tombol Rename/Edit/Hapus macet saat offline.
+- **Perubahan:**
+  - **Stabilisasi `FlutterMap` & `MarkerLayer` (`campus_map.dart`, `manual_building_picker.dart`, `plan_alignment.dart`):** Memindahkan `ListenableBuilder(listenable: widget.sensors)` keluar dari `FlutterMap` agar hanya memutar panah GPS `40x40` (menghilangkan rebuild peta 10 sampai 30 kali/detik), menunda `setState` di `onPositionChanged` ke post-frame, memasang `ValueKey` eksplisit pada seluruh `FlutterMap`, layer (dengan slot tetap untuk `CircleLayer`/`MarkerLayer` GPS), dan setiap `Marker`, serta mengganti `Tooltip` (`OverlayPortal`) pada pin gedung/ruangan dengan `Semantics` agar bebas crash `_dependents.isEmpty` dan `object.dart`.
+  - **Ketahanan Sesi Offline & Transisi Tab Aman (`management.dart`, `app.dart`, `settings_page.dart`):** Menambahkan `hasRecoverableSession` & `sessionUserOfflineTolerant` (tetap menjaga `signedInUser` ketat untuk izin masuk mode pengelola dan seluruh penulisan cloud). Saat JWT akses kedaluwarsa di kondisi offline tetapi `refreshToken` masih ada, `checkManagerSession` mencoba `refreshSession` bertimeout 4 detik sekali dan tidak melempar pengguna keluar dari mode Pengelola secara paksa kecuali sesi benar-benar dicabut (`AuthException`). Menambahkan `_exitManagerModeSafely` (`addPostFrameCallback` + `popUntil`), `ValueKey` eksplisit pada semua shell & tab, perpindahan fokus gedung atomik (`_maybeSwitchToNearbyBuilding` -> `focusBuilding`), serta tampilan status `"Sesi offline · sinkron saat online"` di `SettingsPage`.
+  - **Batas Waktu & Skip RPC Offline (`building_plans.dart`, `my_buildings_page.dart`, `settings_page.dart`, `management.dart`, `profile_photo.dart`, `app.dart`):** Menambahkan `.timeout(const Duration(seconds: 4..5))` pada seluruh query/RPC/download yang sebelumnya tanpa batas waktu dan langsung melewati RPC cloud yang pasti gagal saat sesi JWT sudah kedaluwarsa offline, sehingga aksi Rename, Edit, dan Hapus draf lokal langsung tuntas tanpa macet.
+- **Bukti Uji:**
+  - **Lokal:** `flutter analyze --no-pub --no-version-check` bersih (0 isu), **133/133 tes Flutter lulus** (termasuk 3 tes regresi baru pada `test/arahin_offline_stability_test.dart`: stress test 25 tick sensor + toggle GPS + ganti lantai + pindah tab ke `SettingsPage`, verifikasi `hasRecoverableSession` vs `signedInUser` ketat, dan hapus bangunan offline saat `SupabaseClient` gagal).
+  - **Build APK:** `app-debug.apk` (`--dart-define-from-file=.env`) dan `ARAHIN-release.apk` (Opsi 1, 0 kunci Gemini) selesai dibangun ulang.
+  - **Perangkat Fisik Galaxy A54:** Belum terpasang ulang karena USB sedang terlepas (`adb devices` kosong); siap dipasang ulang dengan `adb install -r` begitu kabel USB tersambung.
+
+---
+
 ## [2026-12-12] Fase 9: Perbaikan Overflow & Red Screen Editor, Integrasi Draf DB <-> Klaim 1-Ketuk, CRUD Pin Langsung, Template Arsitektural CAD, Multi-Overlay Bersamaan, Pencarian Suara AI (STT Hardened), & APK Rilis WhatsApp
 
 - **Perubahan:**

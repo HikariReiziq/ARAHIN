@@ -27,6 +27,23 @@ User? signedInUser(SupabaseClient? client) {
   return session.user;
 }
 
+/// True when the user has a valid non-anonymous Supabase session OR a locally
+/// persisted session with a refresh token that merely cannot renew yet because
+/// the device is temporarily offline. Cloud writes still enforce strict
+/// [signedInUser] (non-expired JWT); this helper prevents kicking an already
+/// signed-in manager out of offline draft editing while Wi-Fi is off.
+bool hasRecoverableSession(SupabaseClient? client) {
+  final session = client?.auth.currentSession;
+  if (session == null || session.user.isAnonymous) return false;
+  if (!session.isExpired) return true;
+  final rt = session.refreshToken;
+  return rt != null && rt.isNotEmpty;
+}
+
+User? sessionUserOfflineTolerant(SupabaseClient? client) =>
+    signedInUser(client) ??
+    (hasRecoverableSession(client) ? client?.auth.currentSession?.user : null);
+
 class ManagementPage extends StatefulWidget {
   const ManagementPage({
     super.key,
@@ -155,9 +172,12 @@ class _ManagementPageState extends State<ManagementPage> {
           .eq('building_id', widget.buildingId)
           .eq('applicant_id', id)
           .maybeSingle()
+          .timeout(const Duration(seconds: 4))
           .then((r) => r?['status'] as String?);
     }
-    admin = client.rpc<bool>('arahin_is_superadmin');
+    admin = client
+        .rpc<bool>('arahin_is_superadmin')
+        .timeout(const Duration(seconds: 4));
     unawaited(_loadVerificationProfile(id));
   }
 

@@ -280,23 +280,25 @@ class _MyBuildingsPageState extends State<MyBuildingsPage> {
     setState(() => busy = true);
     try {
       await CustomBuildingStore.save(updated);
-      if (widget.client != null &&
+      if (signedInUser(widget.client) != null &&
           (item.status == 'approved' || item.status == 'pending')) {
         try {
-          await widget.client!.rpc<void>(
-            'arahin_update_building_info',
-            params: {
-              'target_id': updated.id,
-              'target_name': updated.name,
-              'target_category': updated.category,
-              'target_address': updated.address,
-              'target_lat': updated.center.latitude,
-              'target_lon': updated.center.longitude,
-              'target_footprint': updated.alignmentJson.isEmpty
-                  ? null
-                  : updated.alignmentJson,
-            },
-          );
+          await widget.client!
+              .rpc<void>(
+                'arahin_update_building_info',
+                params: {
+                  'target_id': updated.id,
+                  'target_name': updated.name,
+                  'target_category': updated.category,
+                  'target_address': updated.address,
+                  'target_lat': updated.center.latitude,
+                  'target_lon': updated.center.longitude,
+                  'target_footprint': updated.alignmentJson.isEmpty
+                      ? null
+                      : updated.alignmentJson,
+                },
+              )
+              .timeout(const Duration(seconds: 4));
         } catch (_) {}
       }
       widget.onChanged();
@@ -340,12 +342,14 @@ class _MyBuildingsPageState extends State<MyBuildingsPage> {
     if (ok != true || !mounted) return;
     setState(() => busy = true);
     try {
-      if (isCloudCancel && widget.client != null) {
+      if (isCloudCancel && signedInUser(widget.client) != null) {
         try {
-          await widget.client!.rpc<void>(
-            'arahin_cancel_my_claim',
-            params: {'target_building': item.pin.id},
-          );
+          await widget.client!
+              .rpc<void>(
+                'arahin_cancel_my_claim',
+                params: {'target_building': item.pin.id},
+              )
+              .timeout(const Duration(seconds: 4));
         } catch (_) {}
       }
       await CustomBuildingStore.delete(item.pin.id);

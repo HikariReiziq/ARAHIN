@@ -11,6 +11,7 @@ import 'package:navbuilding/arahin/building_footprint.dart';
 import 'package:navbuilding/arahin/catalog.dart';
 import 'package:navbuilding/arahin/gemini_key_pool.dart';
 import 'package:navbuilding/arahin/plan_ai_standardizer.dart';
+import 'package:navbuilding/arahin/plan_drafts.dart';
 import 'package:navbuilding/arahin/plan_editor.dart';
 import 'package:navbuilding/arahin/plan_geometry.dart';
 import 'package:navbuilding/arahin/plan_symbols.dart';
@@ -143,6 +144,13 @@ void main() {
           'test',
           httpClient: MockClient((req) async {
             if (req.method == 'POST' && req.url.path.endsWith('indoor_plans')) {
+              // Plain INSERT must never send PostgREST upsert headers/params
+              // because column-level UPDATE grants exclude PK columns.
+              expect(req.url.queryParameters.containsKey('on_conflict'), isFalse);
+              expect(
+                req.headers['Prefer']?.contains('merge-duplicates') ?? false,
+                isFalse,
+              );
               saved = jsonDecode(req.body);
             }
             return http.Response('', 201, request: req);
@@ -261,6 +269,252 @@ void main() {
       expect(floor.width, closeTo(34.0, 2.0));
       expect(saved!['document']['elements'].single['tool'], 'wall');
       await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(client.dispose);
+    },
+  );
+
+  testWidgets(
+    'Publishing Gedung Kuliah (Lorong) falls back from 23505 INSERT to column-scoped PATCH (name, document only)',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await tester.binding.setSurfaceSize(const Size(480, 1080));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final pin = BuildingPin.fromJson({
+        'id': 'its-tower-2',
+        'name': 'Tower 2 ITS',
+        'latitude': -7.28524,
+        'longitude': 112.79535,
+      });
+      var postCount = 0;
+      Map<String, dynamic>? patchedBody;
+      final client = (await tester.runAsync(
+        () async => SupabaseClient(
+          'https://example.test',
+          'test',
+          httpClient: MockClient((req) async {
+            if (req.method == 'POST' && req.url.path.endsWith('indoor_plans')) {
+              postCount++;
+              expect(req.url.queryParameters.containsKey('on_conflict'), isFalse);
+              return http.Response(
+                jsonEncode({
+                  'code': '23505',
+                  'message': 'duplicate key value violates unique constraint',
+                  'details': 'Key (building_id, floor_number)=(its-tower-2, 1) already exists.',
+                }),
+                409,
+                request: req,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            if (req.method == 'PATCH' && req.url.path.endsWith('indoor_plans')) {
+              patchedBody = jsonDecode(req.body) as Map<String, dynamic>;
+              return http.Response('', 204, request: req);
+            }
+            return http.Response('[]', 200, request: req);
+          }),
+        ),
+      ))!;
+      final mockFootprint = BuildingFootprintService(
+        httpClient: MockClient((_) async => http.Response('', 503)),
+      );
+      bool? popResult;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              child: const Text('Buka Editor'),
+              onPressed: () async {
+                popResult = await Navigator.push<bool>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => PlanEditor(
+                      client: client,
+                      pin: pin,
+                      canPublish: true,
+                      openRecommendOnStart: true,
+                      footprintService: mockFootprint,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Buka Editor'));
+      await tester.pumpAndSettle();
+
+      // Apply template Gedung Kuliah (Lorong)
+      await tester.ensureVisible(find.text('Kampus & Kantor'));
+      await tester.tap(find.text('Kampus & Kantor'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Gedung Kuliah (Lorong)'));
+      await tester.tap(find.text('Gedung Kuliah (Lorong)'));
+      for (int i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+
+      // Preview -> Pasang ke peta & terbitkan -> Gunakan posisi ini
+      await tester.tap(find.text('Pratinjau'));
+      for (
+        int i = 0;
+        i < 40 && find.text('Pasang ke peta & terbitkan').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('Pasang ke peta & simpan sebagai draf'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Pasang ke peta & terbitkan'));
+      await tester.tap(find.text('Pasang ke peta & terbitkan'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.tap(find.text('Gunakan posisi ini'));
+      for (int i = 0; i < 40 && patchedBody == null; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+      }
+      await tester.pumpAndSettle();
+
+      expect(postCount, 1);
+      expect(patchedBody, isNotNull);
+      expect(patchedBody!.keys.toSet(), {'name', 'document'});
+      expect(popResult, isTrue);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(client.dispose);
+    },
+  );
+
+  testWidgets(
+    'Publish 42501 error shows clear message and 1-tap Simpan draf saves floor locally',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await tester.binding.setSurfaceSize(const Size(480, 1080));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final pin = BuildingPin.fromJson({
+        'id': 'its-tower-2',
+        'name': 'Tower 2 ITS',
+        'latitude': -7.28524,
+        'longitude': 112.79535,
+      });
+      final client = (await tester.runAsync(
+        () async => SupabaseClient(
+          'https://example.test',
+          'test',
+          httpClient: MockClient((req) async {
+            if (req.method == 'POST' && req.url.path.endsWith('indoor_plans')) {
+              return http.Response(
+                jsonEncode({
+                  'code': '42501',
+                  'message': 'permission denied for table indoor_plans',
+                }),
+                403,
+                request: req,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            return http.Response('[]', 200, request: req);
+          }),
+        ),
+      ))!;
+      final mockFootprint = BuildingFootprintService(
+        httpClient: MockClient((_) async => http.Response('', 503)),
+      );
+      bool? popResult;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              child: const Text('Buka Editor'),
+              onPressed: () async {
+                popResult = await Navigator.push<bool>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => PlanEditor(
+                      client: client,
+                      pin: pin,
+                      canPublish: true,
+                      openRecommendOnStart: true,
+                      footprintService: mockFootprint,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Buka Editor'));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Kampus & Kantor'));
+      await tester.tap(find.text('Kampus & Kantor'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Gedung Kuliah (Lorong)'));
+      await tester.tap(find.text('Gedung Kuliah (Lorong)'));
+      for (int i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+
+      await tester.tap(find.text('Pratinjau'));
+      for (
+        int i = 0;
+        i < 40 && find.text('Pasang ke peta & terbitkan').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+      }
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Pasang ke peta & terbitkan'));
+      await tester.tap(find.text('Pasang ke peta & terbitkan'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.tap(find.text('Gunakan posisi ini'));
+      for (int i = 0; i < 40 && find.text('Simpan draf').evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+      }
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Izin penerbitan server ditolak'), findsOneWidget);
+      expect(find.text('Simpan draf'), findsOneWidget);
+
+      // Tap 1-tap fallback Simpan draf -> saves locally and pops with true
+      await tester.tap(find.text('Simpan draf'));
+      for (int i = 0; i < 40 && popResult == null; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+      }
+      await tester.pumpAndSettle();
+
+      expect(popResult, isTrue);
+      final savedDraft = await PlanLocalDraftStore.loadDraft('its-tower-2', 1);
+      expect(savedDraft, isNotNull);
+      expect(savedDraft?['floor_number'], 1);
+
       await tester.pumpWidget(const SizedBox());
       await tester.runAsync(client.dispose);
     },
