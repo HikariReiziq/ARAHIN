@@ -1,22 +1,27 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import 'brand.dart';
 import 'campus.dart';
+import 'indoor_navigation_tracker.dart';
 import 'indoor_routing.dart';
 import 'instruments.dart';
 import 'location.dart';
+import 'plan_drafts.dart';
 import 'plan_geometry.dart';
 import 'plan_symbols.dart';
 import 'sensor_check.dart';
+import 'steps.dart';
 
 typedef ConfirmedPlace = ({int floor, String id, String name});
 
 IconData placeIcon(String kind) => roomKindSpec(kind).icon;
 
 String compactPlaceLabel(Place place) {
-  if (place.kind == 'classroom' || RegExp(r'^\d{3,4}[A-Za-z]?$').hasMatch(place.id)) {
+  if (place.kind == 'classroom' ||
+      RegExp(r'^\d{3,4}[A-Za-z]?$').hasMatch(place.id)) {
     return place.id;
   }
   return place.name
@@ -27,7 +32,12 @@ String compactPlaceLabel(Place place) {
       .replaceFirst('Toilet Difabel', 'WC Dif.')
       .replaceFirst('Toilet ', 'WC ')
       .replaceFirst('Tangga ', 'Tg. ')
-      .replaceFirst('Mushola ', 'Mus. ');
+      .replaceFirst('Mushola ', 'Mus. ')
+      .replaceFirst('Dapur & Ruang Makan', 'Dapur')
+      .replaceFirst('Kamar Tidur', 'Kamar')
+      .replaceFirst('Kamar Mandi', 'KM')
+      .replaceFirst('Ruang Tamu', 'R. Tamu')
+      .replaceFirst('Teras Depan', 'Teras');
 }
 
 class FloorPage extends StatefulWidget {
@@ -36,21 +46,27 @@ class FloorPage extends StatefulWidget {
     required this.building,
     required this.floor,
     required this.confirmed,
+    this.buildingId,
+    this.canEditPlaces = false,
     this.initialPlace,
     this.openDirectionOnStart = false,
     required this.onConfirm,
     required this.onFloor,
+    this.onFloorUpdated,
     required this.sensors,
     required this.location,
   });
 
   final CampusBuilding building;
   final CampusFloor floor;
+  final String? buildingId;
+  final bool canEditPlaces;
   final Place? initialPlace;
   final bool openDirectionOnStart;
   final ConfirmedPlace? confirmed;
   final ValueChanged<ConfirmedPlace> onConfirm;
   final ValueChanged<CampusFloor> onFloor;
+  final ValueChanged<CampusFloor>? onFloorUpdated;
   final Instruments sensors;
   final CampusLocation location;
 
@@ -59,29 +75,38 @@ class FloorPage extends StatefulWidget {
 }
 
 class _FloorPageState extends State<FloorPage> {
+  late CampusBuilding building = widget.building;
   late CampusFloor floor = widget.floor;
   late ConfirmedPlace? confirmed = widget.confirmed;
   bool directory = false;
   String? kindFilter;
-  IndoorRoutePlan? activeRoute;
-  int activeStepIndex = 0;
+  IndoorNavigationTracker? tracker;
+  StepSession? _navSteps;
+  int _lastObservedStepCount = 0;
   bool preferLift = true;
 
   static const _filters = <(String?, String)>[
     (null, 'Semua'),
     ('classroom', 'Kelas'),
     ('office', 'Dosen / Kantor'),
+    ('bedroom', 'Kamar Tidur'),
+    ('living', 'Ruang Tamu'),
+    ('kitchen', 'Dapur'),
+    ('garage', 'Carport'),
+    ('balcony', 'Balkon'),
     ('lift', 'Lift'),
     ('stairs', 'Tangga'),
     ('toilet', 'Toilet'),
     ('prayer', 'Musala'),
     ('canteen', 'Pantry'),
-    ('exit', 'Darurat'),
+    ('exit', 'Pintu / Teras'),
   ];
 
   @override
   void initState() {
     super.initState();
+    widget.sensors.addListener(_onSensorOrLocationUpdate);
+    widget.location.addListener(_onSensorOrLocationUpdate);
     final p = widget.initialPlace;
     if (p != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -94,20 +119,89 @@ class _FloorPageState extends State<FloorPage> {
     }
   }
 
+  @override
+  void dispose() {
+    widget.sensors.removeListener(_onSensorOrLocationUpdate);
+    widget.location.removeListener(_onSensorOrLocationUpdate);
+    _stopNavigation();
+    super.dispose();
+  }
+
+  void _onSensorOrLocationUpdate() {
+    final t = tracker;
+    if (t == null) return;
+    final heading =
+        widget.sensors.trueBearing(widget.location) ?? widget.sensors.magnetic;
+    if (heading != null) {
+      t.updateHeading(heading);
+    }
+    final fix = widget.location.last;
+    if (fix != null && widget.location.enabled && widget.location.fresh) {
+      t.updateGps(
+        latitude: fix.latitude,
+        longitude: fix.longitude,
+        accuracyM: fix.accuracy,
+      );
+    }
+    if (mounted && t.currentFloorNumber != floor.number) {
+      _switchFloor(t.currentFloorNumber);
+    }
+  }
+
+  void _onStepSessionTick() {
+    final steps = _navSteps;
+    final t = tracker;
+    if (steps == null || t == null) return;
+    final delta = steps.count - _lastObservedStepCount;
+    if (delta > 0) {
+      _lastObservedStepCount = steps.count;
+      t.recordSteps(delta);
+      if (mounted && t.currentFloorNumber != floor.number) {
+        _switchFloor(t.currentFloorNumber);
+      }
+    }
+  }
+
+  void _startNavigation(IndoorRoutePlan route) {
+    _stopNavigation();
+    final t = IndoorNavigationTracker(route: route, building: building);
+    final stepSession = StepSession()..addListener(_onStepSessionTick);
+    _lastObservedStepCount = 0;
+    unawaited(stepSession.start());
+    setState(() {
+      tracker = t;
+      _navSteps = stepSession;
+      directory = false;
+    });
+    _switchFloor(route.origin.floorNumber);
+    _onSensorOrLocationUpdate();
+  }
+
+  void _stopNavigation() {
+    final steps = _navSteps;
+    _navSteps = null;
+    if (steps != null) {
+      steps.removeListener(_onStepSessionTick);
+      steps.dispose();
+    }
+    tracker?.dispose();
+    tracker = null;
+  }
+
   List<Place> get visiblePlaces {
     if (kindFilter == null) return floor.places;
     return floor.places.where((p) => p.kind == kindFilter).toList();
   }
 
   List<IndoorStop> get allBuildingStops => [
-    for (final f in widget.building.floors)
+    for (final f in building.floors)
       for (final p in f.places) IndoorStop.fromPlace(f, p),
   ];
 
   IndoorStop? _confirmedStop() {
     final c = confirmed;
     if (c == null) return null;
-    for (final f in widget.building.floors) {
+    for (final f in building.floors) {
       if (f.number != c.floor) continue;
       for (final p in f.places) {
         if (p.id == c.id) return IndoorStop.fromPlace(f, p);
@@ -117,15 +211,184 @@ class _FloorPageState extends State<FloorPage> {
   }
 
   void _switchFloor(int number) {
-    final next = widget.building.floors
-        .where((f) => f.number == number)
-        .firstOrNull;
+    final next = building.floors.where((f) => f.number == number).firstOrNull;
     if (next == null || next.number == floor.number) return;
     setState(() {
       floor = next;
       kindFilter = null;
     });
     widget.onFloor(next);
+  }
+
+  void _applyUpdatedFloor(CampusFloor updated) {
+    final nextFloors = [
+      for (final f in building.floors) f.number == updated.number ? updated : f,
+    ];
+    setState(() {
+      building = CampusBuilding(
+        name: building.name,
+        center: building.center,
+        floors: nextFloors,
+      );
+      floor = updated;
+    });
+    widget.onFloor(updated);
+    widget.onFloorUpdated?.call(updated);
+  }
+
+  Future<void> _editRoomMetadata(Place place) async {
+    final nameCtrl = TextEditingController(text: place.name);
+    final descCtrl = TextEditingController(text: place.description ?? '');
+    var selectedKind = place.kind;
+
+    final result = await showDialog<({String action, String name, String kind, String desc})>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Edit info & deskripsi ruang'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Nama ruang'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: descCtrl,
+                  maxLines: 3,
+                  maxLength: 240,
+                  decoration: const InputDecoration(
+                    labelText: 'Deskripsi ruang (opsional)',
+                    hintText: 'Contoh: Ruang co-working space dosen',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Kategori ruang',
+                  style: Theme.of(ctx).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final rk in roomKinds)
+                      ChoiceChip(
+                        avatar: Icon(rk.icon, size: 15, color: rk.color),
+                        label: Text(rk.label),
+                        selected: selectedKind == rk.id,
+                        onSelected: (_) => setDlg(() => selectedKind = rk.id),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, (
+                action: 'delete',
+                name: place.name,
+                kind: place.kind,
+                desc: '',
+              )),
+              child: Text(
+                'Hapus pin',
+                style: TextStyle(color: ArahinPalette.of(ctx).terracotta),
+              ),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (nameCtrl.text.trim().isEmpty) return;
+                Navigator.pop(ctx, (
+                  action: 'save',
+                  name: nameCtrl.text.trim(),
+                  kind: selectedKind,
+                  desc: descCtrl.text.trim(),
+                ));
+              },
+              child: const Text('Simpan'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nameCtrl.dispose();
+    descCtrl.dispose();
+    if (!mounted || result == null) return;
+
+    final bId = widget.buildingId ?? 'its-tower-2';
+    if (result.action == 'delete') {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Hapus ruang ${place.name}?'),
+          content: const Text(
+            'Pin ruang ini akan dihapus dari tampilan lantai.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Hapus'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true || !mounted) return;
+      await PlaceMetadataOverrideStore.saveOverride(
+        buildingId: bId,
+        floorNumber: floor.number,
+        placeId: place.id,
+        deleted: true,
+      );
+      final updated = floor.copyWith(
+        places: [for (final p in floor.places) if (p.id != place.id) p],
+      );
+      _applyUpdatedFloor(updated);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${place.name} dihapus dari lantai ${floor.number}.')),
+        );
+      }
+      return;
+    }
+
+    await PlaceMetadataOverrideStore.saveOverride(
+      buildingId: bId,
+      floorNumber: floor.number,
+      placeId: place.id,
+      name: result.name,
+      kind: result.kind,
+      description: result.desc,
+    );
+    final updatedPlaces = [
+      for (final p in floor.places)
+        p.id == place.id
+            ? p.copyWith(
+                name: result.name,
+                kind: result.kind,
+                description: result.desc.isEmpty ? null : result.desc,
+                clearDescription: result.desc.isEmpty,
+              )
+            : p,
+    ];
+    _applyUpdatedFloor(floor.copyWith(places: updatedPlaces));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Info ${result.name} diperbarui.')),
+      );
+    }
   }
 
   Future<void> openRoutePicker({
@@ -148,7 +411,13 @@ class _FloorPageState extends State<FloorPage> {
       for (final p in floor.places) IndoorStop.fromPlace(floor, p),
     ];
     final preferredCurrent = currentFloorStops
-        .where((s) => s.kind == 'classroom' || s.kind == 'office')
+        .where(
+          (s) =>
+              s.kind == 'classroom' ||
+              s.kind == 'office' ||
+              s.kind == 'living' ||
+              s.kind == 'bedroom',
+        )
         .toList();
     final defaultPool = preferredCurrent.length >= 2
         ? preferredCurrent
@@ -206,7 +475,8 @@ class _FloorPageState extends State<FloorPage> {
                         onChanged: (v) => setPick(() => search = v.trim()),
                         decoration: const InputDecoration(
                           prefixIcon: Icon(Icons.search_rounded),
-                          hintText: 'Cari nomor atau nama ruang (mis. 705, 1001, Lift)',
+                          hintText:
+                              'Cari nomor atau nama ruang (mis. 601, 705, 1015, Dapur)',
                         ),
                       ),
                     ),
@@ -243,7 +513,10 @@ class _FloorPageState extends State<FloorPage> {
                                 'Lantai ${s.floorNumber} · ${spec.label}',
                               ),
                               trailing: isCurrent
-                                  ? Icon(Icons.check_circle_rounded, color: pal.forest)
+                                  ? Icon(
+                                      Icons.check_circle_rounded,
+                                      color: pal.forest,
+                                    )
                                   : null,
                               onTap: () => Navigator.pop(ctx, s),
                             ),
@@ -284,12 +557,12 @@ class _FloorPageState extends State<FloorPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'Arahkan dalam gedung',
+                    'Arahkan dalam bangunan',
                     style: Theme.of(ctx).textTheme.headlineSmall,
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Pilih ruang asal dan tujuan, lalu ikuti panah kompas sesuai arah mata angin.',
+                    'Pilih ruang asal dan tujuan. Panah belok kanan/kiri akan berubah otomatis mengikuti gerakan Anda.',
                     style: Theme.of(ctx).textTheme.bodySmall,
                   ),
                   const SizedBox(height: 14),
@@ -384,7 +657,7 @@ class _FloorPageState extends State<FloorPage> {
 
     if (!mounted || result == null) return;
     final route = IndoorRouter.findRoute(
-      building: widget.building,
+      building: building,
       origin: result.origin,
       destination: result.destination,
       preferLift: result.lift,
@@ -397,18 +670,14 @@ class _FloorPageState extends State<FloorPage> {
       );
       return;
     }
-    setState(() {
-      preferLift = result.lift;
-      activeRoute = route;
-      activeStepIndex = 0;
-      directory = false;
-    });
-    _switchFloor(route.origin.floorNumber);
+    preferLift = result.lift;
+    _startNavigation(route);
   }
 
   Future<void> select(Place p) async {
     final pal = ArahinPalette.of(context);
     final spec = roomKindSpec(p.kind);
+    final hasDesc = p.description != null && p.description!.trim().isNotEmpty;
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -444,7 +713,7 @@ class _FloorPageState extends State<FloorPage> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${widget.building.name} · Lantai ${floor.number}',
+                          '${building.name} · Lantai ${floor.number}',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
@@ -457,7 +726,24 @@ class _FloorPageState extends State<FloorPage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 20),
+              if (hasDesc) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: pal.warmPaper,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: pal.border),
+                  ),
+                  child: Text(
+                    p.description!,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: pal.ink,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 18),
               FilledButton.icon(
                 style: FilledButton.styleFrom(backgroundColor: pal.terracotta),
                 onPressed: () => Navigator.pop(context, 'confirm'),
@@ -470,6 +756,18 @@ class _FloorPageState extends State<FloorPage> {
                 icon: const Icon(Icons.directions_rounded),
                 label: const Text('Arahkan ke ruang ini'),
               ),
+              if (widget.canEditPlaces) ...[
+                const SizedBox(height: 10),
+                TextButton.icon(
+                  onPressed: () => Navigator.pop(context, 'edit'),
+                  icon: const Icon(Icons.edit_note_rounded),
+                  label: Text(
+                    hasDesc
+                        ? 'Edit info & deskripsi ruang'
+                        : 'Tambah deskripsi / edit ruang',
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -484,33 +782,72 @@ class _FloorPageState extends State<FloorPage> {
       await openRoutePicker(
         initialDestination: IndoorStop.fromPlace(floor, p),
       );
+    } else if (action == 'edit') {
+      await _editRoomMetadata(p);
     }
   }
 
-  void _advanceStep(int delta) {
-    final route = activeRoute;
-    if (route == null || route.segments.isEmpty) return;
-    final next = (activeStepIndex + delta).clamp(0, route.segments.length - 1);
-    setState(() => activeStepIndex = next);
-    final seg = route.segments[next];
-    final targetFloor = seg.isFloorTransition
-        ? (seg.toFloorNumber ?? seg.floorNumber)
-        : seg.floorNumber;
-    _switchFloor(targetFloor);
+  void _showRouteStepsSheet(IndoorRoutePlan route, int currentIdx) {
+    final pal = ArahinPalette.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: pal.cardSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: ListView.separated(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 22),
+          itemCount: route.segments.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 8),
+          itemBuilder: (ctx, i) {
+            final seg = route.segments[i];
+            final active = i == currentIdx;
+            return ListTile(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: active ? pal.forest : pal.border),
+              ),
+              tileColor: active ? pal.forestSoft : pal.warmPaper,
+              leading: CircleAvatar(
+                radius: 14,
+                backgroundColor: active ? pal.forest : pal.softSurface,
+                child: Text(
+                  '${i + 1}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: active ? Colors.white : pal.ink,
+                  ),
+                ),
+              ),
+              title: Text(seg.instruction),
+              subtitle: Text('Lantai ${seg.floorNumber}'),
+              onTap: () {
+                Navigator.pop(ctx);
+                tracker?.setStepIndex(i);
+                _switchFloor(
+                  seg.isFloorTransition
+                      ? (seg.toFloorNumber ?? seg.floorNumber)
+                      : seg.floorNumber,
+                );
+              },
+            );
+          },
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final pal = ArahinPalette.of(context);
     final places = visiblePlaces;
-    final floorNumbers = [for (final f in widget.building.floors) f.number];
-    final route = activeRoute;
-    final currentSeg =
-        route != null &&
-            route.segments.isNotEmpty &&
-            activeStepIndex < route.segments.length
-        ? route.segments[activeStepIndex]
-        : null;
+    final floorNumbers = [for (final f in building.floors) f.number];
+    final nav = tracker;
+    final route = nav?.route;
 
     return Scaffold(
       backgroundColor: pal.warmPaper,
@@ -518,7 +855,7 @@ class _FloorPageState extends State<FloorPage> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(widget.building.name),
+            Text(building.name),
             Text(
               'Lantai ${floor.number}',
               style: Theme.of(context).textTheme.bodySmall,
@@ -627,7 +964,13 @@ class _FloorPageState extends State<FloorPage> {
                               iconSize: 19,
                             ),
                             title: Text(p.name),
-                            subtitle: Text(spec.label),
+                            subtitle: Text(
+                              p.description?.isNotEmpty == true
+                                  ? '${spec.label} · ${p.description}'
+                                  : spec.label,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                             trailing: const Icon(Icons.chevron_right_rounded),
                             onTap: () => select(p),
                           ),
@@ -677,35 +1020,59 @@ class _FloorPageState extends State<FloorPage> {
                                               excludeFromSemantics: true,
                                             ),
                                           ),
-                                          if (floorRoutePts.length >= 2)
+                                          if (floorRoutePts.length >= 2 &&
+                                              nav != null)
                                             Positioned.fill(
                                               child: IgnorePointer(
-                                                child: CustomPaint(
-                                                  painter: _IndoorRoutePainter(
-                                                    points: floorRoutePts,
-                                                    activeSegment:
-                                                        currentSeg != null &&
-                                                            !currentSeg
-                                                                .isFloorTransition &&
-                                                            currentSeg
-                                                                    .floorNumber ==
-                                                                floor.number
-                                                        ? currentSeg
-                                                        : null,
-                                                    floorWidthM: floor.width,
-                                                    floorLengthM: floor.length,
-                                                    primary: pal.forest,
-                                                    accent: pal.terracotta,
-                                                  ),
+                                                child: ListenableBuilder(
+                                                  listenable: nav,
+                                                  builder: (context, _) {
+                                                    final curSeg =
+                                                        nav.activeSegment;
+                                                    return CustomPaint(
+                                                      painter:
+                                                          _IndoorRoutePainter(
+                                                            points:
+                                                                floorRoutePts,
+                                                            activeSegment:
+                                                                curSeg != null &&
+                                                                    !curSeg
+                                                                        .isFloorTransition &&
+                                                                    curSeg
+                                                                            .floorNumber ==
+                                                                        floor
+                                                                            .number
+                                                                ? curSeg
+                                                                : null,
+                                                            userPosition:
+                                                                nav.currentFloorNumber ==
+                                                                    floor.number
+                                                                ? nav
+                                                                      .userPosition
+                                                                : null,
+                                                            floorWidthM:
+                                                                floor.width,
+                                                            floorLengthM:
+                                                                floor.length,
+                                                            primary: pal.forest,
+                                                            accent:
+                                                                pal.terracotta,
+                                                          ),
+                                                    );
+                                                  },
                                                 ),
                                               ),
                                             ),
+                                          // Live GPS halo & dot on floor plan
                                           if (floor.alignment
                                               case final alignment?)
                                             Positioned.fill(
                                               child: IgnorePointer(
                                                 child: ListenableBuilder(
-                                                  listenable: widget.location,
+                                                  listenable: Listenable.merge([
+                                                    widget.location,
+                                                    widget.sensors,
+                                                  ]),
                                                   builder: (context, _) {
                                                     final fix =
                                                         widget.location.last;
@@ -726,22 +1093,180 @@ class _FloorPageState extends State<FloorPage> {
                                                     if (point == null) {
                                                       return const SizedBox.shrink();
                                                     }
+                                                    final haloPx =
+                                                        ((fix.accuracy /
+                                                                    floor
+                                                                        .width) *
+                                                                w)
+                                                            .clamp(22.0, 74.0);
+                                                    final head =
+                                                        widget.sensors
+                                                            .trueBearing(
+                                                              widget.location,
+                                                            ) ??
+                                                        widget.sensors.magnetic;
+                                                    final relAngle =
+                                                        head == null
+                                                        ? null
+                                                        : (head -
+                                                                  alignment
+                                                                      .upBearing) *
+                                                              math.pi /
+                                                              180.0;
                                                     return Stack(
                                                       children: [
                                                         Positioned(
                                                           left:
-                                                              point.x * w - 10,
-                                                          top: point.y * h - 10,
+                                                              point.x * w -
+                                                              haloPx / 2,
+                                                          top:
+                                                              point.y * h -
+                                                              haloPx / 2,
+                                                          child: Container(
+                                                            width: haloPx,
+                                                            height: haloPx,
+                                                            decoration:
+                                                                BoxDecoration(
+                                                                  shape: BoxShape
+                                                                      .circle,
+                                                                  color: pal
+                                                                      .gpsBlue
+                                                                      .withValues(
+                                                                        alpha:
+                                                                            0.16,
+                                                                      ),
+                                                                  border: Border.all(
+                                                                    color: pal
+                                                                        .gpsBlue
+                                                                        .withValues(
+                                                                          alpha:
+                                                                              0.55,
+                                                                        ),
+                                                                    width: 1.2,
+                                                                  ),
+                                                                ),
+                                                          ),
+                                                        ),
+                                                        Positioned(
+                                                          left:
+                                                              point.x * w - 12,
+                                                          top: point.y * h - 12,
                                                           child: Semantics(
                                                             label:
                                                                 'Perkiraan GPS pada denah · ±${fix.accuracy.round()} meter',
-                                                            child: Icon(
-                                                              Icons
-                                                                  .gps_fixed_rounded,
-                                                              size: 20,
-                                                              color:
-                                                                  pal.gpsBlue,
-                                                            ),
+                                                            child:
+                                                                relAngle == null
+                                                                ? Icon(
+                                                                    Icons
+                                                                        .gps_fixed_rounded,
+                                                                    size: 24,
+                                                                    color: pal
+                                                                        .gpsBlue,
+                                                                  )
+                                                                : Transform.rotate(
+                                                                    angle:
+                                                                        relAngle,
+                                                                    child: Icon(
+                                                                      Icons
+                                                                          .navigation_rounded,
+                                                                      size: 24,
+                                                                      color: pal
+                                                                          .gpsBlue,
+                                                                    ),
+                                                                  ),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    );
+                                                  },
+                                                ),
+                                              ),
+                                            ),
+                                          // Live moving user position marker during active turn-by-turn navigation
+                                          if (nav != null)
+                                            Positioned.fill(
+                                              child: IgnorePointer(
+                                                child: ListenableBuilder(
+                                                  listenable: Listenable.merge([
+                                                    nav,
+                                                    widget.sensors,
+                                                  ]),
+                                                  builder: (context, _) {
+                                                    if (nav.currentFloorNumber !=
+                                                        floor.number) {
+                                                      return const SizedBox.shrink();
+                                                    }
+                                                    final pt = nav.userPosition;
+                                                    final px =
+                                                        w * pt.xM / floor.width;
+                                                    final py =
+                                                        h *
+                                                        pt.yM /
+                                                        floor.length;
+                                                    final align =
+                                                        floor.alignment;
+                                                    final head = nav.headingDeg;
+                                                    final segBear =
+                                                        nav
+                                                            .activeSegment
+                                                            ?.floorBearingDeg ??
+                                                        0.0;
+                                                    final arrowRad =
+                                                        (head != null &&
+                                                            align != null)
+                                                        ? (head -
+                                                                  align
+                                                                      .upBearing) *
+                                                              math.pi /
+                                                              180.0
+                                                        : segBear *
+                                                              math.pi /
+                                                              180.0;
+                                                    return Stack(
+                                                      children: [
+                                                        Positioned(
+                                                          left: px - 16,
+                                                          top: py - 16,
+                                                          child: Container(
+                                                            width: 32,
+                                                            height: 32,
+                                                            decoration:
+                                                                BoxDecoration(
+                                                                  color: pal
+                                                                      .gpsBlue,
+                                                                  shape: BoxShape
+                                                                      .circle,
+                                                                  border:
+                                                                      Border.all(
+                                                                        color: Colors
+                                                                            .white,
+                                                                        width:
+                                                                            2.5,
+                                                                      ),
+                                                                  boxShadow: const [
+                                                                    BoxShadow(
+                                                                      color: Color(
+                                                                        0x33000000,
+                                                                      ),
+                                                                      blurRadius:
+                                                                          6,
+                                                                    ),
+                                                                  ],
+                                                                ),
+                                                            alignment: Alignment
+                                                                .center,
+                                                            child:
+                                                                Transform.rotate(
+                                                                  angle:
+                                                                      arrowRad,
+                                                                  child: const Icon(
+                                                                    Icons
+                                                                        .navigation_rounded,
+                                                                    size: 18,
+                                                                    color: Colors
+                                                                        .white,
+                                                                  ),
+                                                                ),
                                                           ),
                                                         ),
                                                       ],
@@ -817,25 +1342,32 @@ class _FloorPageState extends State<FloorPage> {
                       ],
                     ),
             ),
-            if (route != null && currentSeg != null)
-              _CompassDirectionHud(
-                route: route,
-                stepIndex: activeStepIndex,
-                segment: currentSeg,
-                sensors: widget.sensors,
+            if (nav != null)
+              _TurnByTurnHud(
+                tracker: nav,
                 location: widget.location,
-                onPrev: activeStepIndex > 0 ? () => _advanceStep(-1) : null,
-                onNext: activeStepIndex + 1 < route.segments.length
-                    ? () => _advanceStep(1)
-                    : null,
+                onShowSteps: () =>
+                    _showRouteStepsSheet(nav.route, nav.activeStepIndex),
                 onEditRoute: () => openRoutePicker(
-                  initialOrigin: route.origin,
-                  initialDestination: route.destination,
+                  initialOrigin: nav.route.origin,
+                  initialDestination: nav.route.destination,
                 ),
-                onClose: () => setState(() {
-                  activeRoute = null;
-                  activeStepIndex = 0;
-                }),
+                onAdvanceManual: () {
+                  final seg = nav.activeSegment;
+                  if (seg != null && seg.isFloorTransition) {
+                    nav.completeFloorTransition();
+                  } else if (nav.activeStepIndex + 1 <
+                      nav.route.segments.length) {
+                    nav.setStepIndex(nav.activeStepIndex + 1);
+                  } else {
+                    setState(_stopNavigation);
+                    return;
+                  }
+                  if (mounted && nav.currentFloorNumber != floor.number) {
+                    _switchFloor(nav.currentFloorNumber);
+                  }
+                },
+                onClose: () => setState(_stopNavigation),
               )
             else
               Padding(
@@ -843,7 +1375,7 @@ class _FloorPageState extends State<FloorPage> {
                 child: Text(
                   floor.alignment == null
                       ? 'Denah skematis · posisi pin perkiraan'
-                      : 'Denah terpasang pada peta kampus · radius ${floor.alignment!.radiusM.round()} m',
+                      : 'Denah terpasang pada peta · radius ${floor.alignment!.radiusM.round()} m',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
@@ -912,55 +1444,52 @@ class _RouteStopField extends StatelessWidget {
   }
 }
 
-class _CompassDirectionHud extends StatelessWidget {
-  const _CompassDirectionHud({
-    required this.route,
-    required this.stepIndex,
-    required this.segment,
-    required this.sensors,
+/// Real-time turn-by-turn navigation card with zero compass-cardinal jargon.
+class _TurnByTurnHud extends StatelessWidget {
+  const _TurnByTurnHud({
+    required this.tracker,
     required this.location,
-    required this.onPrev,
-    required this.onNext,
+    required this.onShowSteps,
     required this.onEditRoute,
+    required this.onAdvanceManual,
     required this.onClose,
   });
 
-  final IndoorRoutePlan route;
-  final int stepIndex;
-  final RouteSegment segment;
-  final Instruments sensors;
+  final IndoorNavigationTracker tracker;
   final CampusLocation location;
-  final VoidCallback? onPrev;
-  final VoidCallback? onNext;
+  final VoidCallback onShowSteps;
   final VoidCallback onEditRoute;
+  final VoidCallback onAdvanceManual;
   final VoidCallback onClose;
+
+  IconData _maneuverIcon(NavigationManeuver m) => switch (m) {
+    NavigationManeuver.straight => Icons.straight_rounded,
+    NavigationManeuver.slightLeft => Icons.turn_slight_left_rounded,
+    NavigationManeuver.turnLeft => Icons.turn_left_rounded,
+    NavigationManeuver.slightRight => Icons.turn_slight_right_rounded,
+    NavigationManeuver.turnRight => Icons.turn_right_rounded,
+    NavigationManeuver.uTurn => Icons.u_turn_left_rounded,
+    NavigationManeuver.floorUp => Icons.stairs_rounded,
+    NavigationManeuver.floorDown => Icons.stairs_rounded,
+    NavigationManeuver.arrived => Icons.flag_rounded,
+  };
 
   @override
   Widget build(BuildContext context) {
     final p = ArahinPalette.of(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([sensors, location]),
+      listenable: Listenable.merge([tracker, location]),
       builder: (context, _) {
-        final trueHead = sensors.trueBearing(location);
-        final deviceHeading = trueHead ?? sensors.magnetic;
-        final targetDeg = segment.effectiveBearingDeg;
-        final double? relDelta =
-            deviceHeading != null && !segment.isFloorTransition
-            ? shortestAngleDeltaDeg(targetDeg, deviceHeading)
-            : null;
-        final arrowAngleRad = relDelta != null
-            ? relDelta * math.pi / 180.0
-            : targetDeg * math.pi / 180.0;
-        final turnText = segment.isFloorTransition
-            ? '${segment.cardinalLabel} ke Lantai ${segment.toFloorNumber}'
-            : relDelta != null
-            ? '${relativeTurnGuidance(relDelta)} · Arah ${segment.cardinalLabel}'
-            : 'Menuju arah ${segment.cardinalLabel} (${targetDeg.round()}°)';
-        final headingSummary = segment.isFloorTransition
-            ? 'Gunakan ${segment.connectorName ?? "lift/tangga"} lalu tekan Lanjut'
-            : deviceHeading != null
-            ? 'HP menghadap ${cardinal(deviceHeading)} (${deviceHeading.round()}°)${sensors.reliable ? "" : " · kalibrasi kompas"}'
-            : 'Kompas perangkat belum terbaca · ikuti mata angin ${segment.cardinalLabel}';
+        final g = tracker.guidance;
+        final route = tracker.route;
+        final accentBg = g.isAlignedStraight ? p.forest : p.terracotta;
+        final gpsText = location.fresh && location.last != null
+            ? 'GPS ±${location.last!.accuracy.round()} m'
+            : 'GPS mencari';
+        final stepText = '${tracker.stepsTaken} langkah';
+        final isLastStep =
+            g.arrived || tracker.activeStepIndex + 1 >= route.segments.length;
+        final isFloorStep = tracker.activeSegment?.isFloorTransition == true;
 
         return Container(
           margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
@@ -968,7 +1497,10 @@ class _CompassDirectionHud extends StatelessWidget {
           decoration: BoxDecoration(
             color: p.cardSurface,
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: p.forest.withValues(alpha: 0.45), width: 1.4),
+            border: Border.all(
+              color: accentBg.withValues(alpha: 0.55),
+              width: 1.5,
+            ),
             boxShadow: const [
               BoxShadow(
                 color: Color(0x1C000000),
@@ -983,108 +1515,38 @@ class _CompassDirectionHud extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  // Rotating compass dial + direction arrow
-                  SizedBox(
-                    width: 64,
-                    height: 64,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        Container(
-                          width: 62,
-                          height: 62,
-                          decoration: BoxDecoration(
-                            color: p.forestSoft,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: p.forest, width: 1.6),
-                          ),
-                        ),
-                        if (deviceHeading != null && !segment.isFloorTransition)
-                          Transform.rotate(
-                            angle: -deviceHeading * math.pi / 180.0,
-                            child: const SizedBox(
-                              width: 58,
-                              height: 58,
-                              child: Stack(
-                                children: [
-                                  Align(
-                                    alignment: Alignment.topCenter,
-                                    child: Text(
-                                      'U',
-                                      style: TextStyle(
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.w800,
-                                        color: Color(0xffAE3E15),
-                                      ),
-                                    ),
-                                  ),
-                                  Align(
-                                    alignment: Alignment.bottomCenter,
-                                    child: Text(
-                                      'S',
-                                      style: TextStyle(
-                                        fontSize: 8.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xff4E635B),
-                                      ),
-                                    ),
-                                  ),
-                                  Align(
-                                    alignment: Alignment.centerRight,
-                                    child: Padding(
-                                      padding: EdgeInsets.only(right: 2),
-                                      child: Text(
-                                        'T',
-                                        style: TextStyle(
-                                          fontSize: 8.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xff4E635B),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: Padding(
-                                      padding: EdgeInsets.only(left: 2),
-                                      child: Text(
-                                        'B',
-                                        style: TextStyle(
-                                          fontSize: 8.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xff4E635B),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        if (segment.isFloorTransition)
-                          Icon(
-                            segment.connectorKind == 'lift'
-                                ? Icons.elevator_rounded
-                                : Icons.stairs_rounded,
-                            size: 30,
-                            color: p.terracotta,
-                          )
-                        else
-                          TweenAnimationBuilder<double>(
-                            tween: Tween<double>(end: arrowAngleRad),
-                            duration: const Duration(milliseconds: 140),
-                            builder: (_, angle, child) =>
-                                Transform.rotate(angle: angle, child: child),
-                            child: Icon(
-                              Icons.navigation_rounded,
-                              size: 32,
-                              color: relDelta != null && relDelta.abs() <= 22
-                                  ? p.forest
-                                  : p.terracotta,
-                            ),
-                          ),
-                      ],
+                  Container(
+                    width: 60,
+                    height: 60,
+                    decoration: BoxDecoration(
+                      color: accentBg,
+                      borderRadius: BorderRadius.circular(18),
                     ),
+                    alignment: Alignment.center,
+                    child: g.arrived || isFloorStep
+                        ? Icon(
+                            _maneuverIcon(g.maneuver),
+                            size: 32,
+                            color: Colors.white,
+                          )
+                        : Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              TweenAnimationBuilder<double>(
+                                tween: Tween<double>(end: g.arrowAngleRad),
+                                duration: const Duration(milliseconds: 140),
+                                builder: (_, angle, child) => Transform.rotate(
+                                  angle: angle,
+                                  child: child,
+                                ),
+                                child: const Icon(
+                                  Icons.navigation_rounded,
+                                  size: 30,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -1095,11 +1557,14 @@ class _CompassDirectionHud extends StatelessWidget {
                           children: [
                             Expanded(
                               child: Text(
-                                turnText,
+                                g.primaryCommand,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: Theme.of(context).textTheme.titleMedium
-                                    ?.copyWith(fontWeight: FontWeight.w800),
+                                    ?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 17,
+                                    ),
                               ),
                             ),
                             InkWell(
@@ -1118,14 +1583,14 @@ class _CompassDirectionHud extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          segment.instruction,
-                          maxLines: 2,
+                          g.nextCue,
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: 3),
                         Text(
-                          headingSummary,
+                          '$gpsText · $stepText · Sisa ${g.remainingTotalM.round()} m',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.bodySmall,
@@ -1145,38 +1610,44 @@ class _CompassDirectionHud extends StatelessWidget {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 4),
                         child: Text(
-                          '${route.origin.name} -> ${route.destination.name} · ${route.totalDistanceM.round()} m (~${route.estimatedSteps} langkah)',
+                          '${route.origin.name} -> ${route.destination.name}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: FontWeight.w700,
                             color: p.forest,
                           ),
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    '${stepIndex + 1}/${route.segments.length}',
-                    style: Theme.of(context).textTheme.bodySmall,
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(44, 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: onShowSteps,
+                    child: Text(
+                      'Urutan (${tracker.activeStepIndex + 1}/${route.segments.length})',
+                    ),
                   ),
-                  IconButton(
-                    tooltip: 'Segmen sebelumnya',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: onPrev,
-                    icon: const Icon(Icons.chevron_left_rounded),
-                  ),
+                  const SizedBox(width: 4),
                   FilledButton.tonal(
                     style: FilledButton.styleFrom(
-                      minimumSize: const Size(48, 38),
+                      minimumSize: const Size(48, 36),
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       backgroundColor: p.forestSoft,
                       foregroundColor: p.forest,
                     ),
-                    onPressed: onNext ?? onClose,
-                    child: Text(onNext != null ? 'Lanjut' : 'Selesai'),
+                    onPressed: onAdvanceManual,
+                    child: Text(
+                      g.arrived || isLastStep
+                          ? 'Selesai'
+                          : isFloorStep
+                          ? 'Sudah pindah'
+                          : 'Lanjut',
+                    ),
                   ),
                 ],
               ),
@@ -1192,6 +1663,7 @@ class _IndoorRoutePainter extends CustomPainter {
   const _IndoorRoutePainter({
     required this.points,
     required this.activeSegment,
+    required this.userPosition,
     required this.floorWidthM,
     required this.floorLengthM,
     required this.primary,
@@ -1200,6 +1672,7 @@ class _IndoorRoutePainter extends CustomPainter {
 
   final List<RoutePoint> points;
   final RouteSegment? activeSegment;
+  final RoutePoint? userPosition;
   final double floorWidthM;
   final double floorLengthM;
   final Color primary;
@@ -1213,7 +1686,8 @@ class _IndoorRoutePainter extends CustomPainter {
       size.height * p.yM / floorLengthM,
     );
 
-    final path = Path()..moveTo(toCanvas(points.first).dx, toCanvas(points.first).dy);
+    final path = Path()
+      ..moveTo(toCanvas(points.first).dx, toCanvas(points.first).dy);
     for (var i = 1; i < points.length; i++) {
       final o = toCanvas(points[i]);
       path.lineTo(o.dx, o.dy);
@@ -1239,7 +1713,7 @@ class _IndoorRoutePainter extends CustomPainter {
     );
 
     if (activeSegment case final seg?) {
-      final a = toCanvas(seg.from);
+      final a = toCanvas(userPosition ?? seg.from);
       final b = toCanvas(seg.to);
       canvas.drawLine(
         a,
@@ -1249,7 +1723,6 @@ class _IndoorRoutePainter extends CustomPainter {
           ..strokeWidth = 5.0
           ..strokeCap = StrokeCap.round,
       );
-      // Draw directional chevron at segment midpoint.
       final mid = Offset((a.dx + b.dx) / 2, (a.dy + b.dy) / 2);
       final angle = math.atan2(b.dy - a.dy, b.dx - a.dx);
       canvas.save();
@@ -1265,7 +1738,6 @@ class _IndoorRoutePainter extends CustomPainter {
       canvas.restore();
     }
 
-    // Origin & destination dots
     final start = toCanvas(points.first);
     final end = toCanvas(points.last);
     canvas.drawCircle(start, 6, Paint()..color = Colors.white);
@@ -1276,7 +1748,9 @@ class _IndoorRoutePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_IndoorRoutePainter old) =>
-      old.points != points || old.activeSegment != activeSegment;
+      old.points != points ||
+      old.activeSegment != activeSegment ||
+      old.userPosition != userPosition;
 }
 
 class _FloorPinMarker extends StatelessWidget {

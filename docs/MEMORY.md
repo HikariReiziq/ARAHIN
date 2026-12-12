@@ -1,6 +1,6 @@
 # ARAHIN: Project Memory (Living Context)
 
-> Terakhir diperbarui: **2026-12-11**
+> Terakhir diperbarui: **2026-12-12**
 > Dokumen ini menyimpan kondisi proyek saat ini agar setiap sesi AI Agent baru dan setiap anggota tim langsung memiliki konteks akurat tanpa membaca ulang seluruh percakapan lama.
 
 ---
@@ -30,28 +30,29 @@
 ## 2. Peta Arsitektur & File Utama
 
 ### Aplikasi Flutter (`lib/arahin/`)
-- `app.dart`: Shell utama `ArahinApp`, manajemen sesi & peran, navbar adaptif (**3 tab Pengunjung:** `Jelajah`, `Direktori`, `Pengaturan`; **4 tab Pengelola:** `Peta`, `Studio`, `Direktori`, `Pengaturan`), `refreshPublishedFloors`, dan `editActiveMergedFloor` (edit langsung dari overlay menyatu).
+- `app.dart`: Shell utama `ArahinApp`, manajemen sesi & peran, navbar adaptif (**3 tab Pengunjung:** `Jelajah`, `Direktori`, `Pengaturan`; **4 tab Pengelola:** `Peta`, `Gedung`, `Direktori`, `Pengaturan`), dukungan multi-bangunan menyatu otomatis berbasis radius (Tower 2 ITS + Rumah Hikari + bangunan custom lokal), `refreshPublishedFloors`, dan `editActiveMergedFloor`.
 - `brand.dart`: Tema **Warm Paper (GSM 2.0)**, komponen kartu `ArahinSectionCard`, `CampusBanner`, serta `ArahinFloorPillSwitcher` (kapsul pemilih lantai vertikal kiri bawah ala Google Maps).
 - `onboarding.dart`: Alur onboarding 3 tahap (`welcome` -> `chooseRole` -> `roleSummary`) dengan tombol utama di thumb-zone bawah.
-- `settings_page.dart`: Halaman Pengaturan bergaya kartu grup modern (tanpa form input API key user; status layanan AI dikelola otomatis).
+- `settings_page.dart`: Halaman Pengaturan bergaya kartu grup modern dengan foto profil sinkron (`ArahinUserAvatar`), kartu cepat `Kelola gedung`, kartu terpisah khusus **Panel Superadmin** (hanya untuk `arahin_is_superadmin()`), dan teks layanan AI bersih tanpa jargon teknis.
 - `sensor_check.dart`: Layar "Sebelum membuka denah" visual dengan banner maskot, cek izin lokasi/aktivitas fisik, status sensor (kompas, akselerometer, barometer), dan akses mode manual.
-- `campus_map.dart`: Peta luar OpenStreetMap dengan 19 pin gedung kampus ITS (Hijau = dikelola, Terakota = tersedia untuk diklaim), gerbang radius berhisteresis (`IndoorRadiusGate`), overlay denah lantai langsung di atas gedung OSM (`OverlayImageLayer`), kapsul pemilih lantai kiri bawah (`ArahinFloorPillSwitcher`), tombol cepat `Edit` & `Arahkan`, dan pin ruangan adaptif zoom + mode padat (`_MergedRoomPin`).
-- `campus.dart`, `catalog.dart`, `location.dart`, `building_plans.dart`, `floor_view.dart`: Model gedung/lantai/ruangan/`CorridorSegment`, katalog gabungan Supabase + preset lokal `campus_buildings.json`, lokasi GPS, tampilan denah interaktif, kapsul lantai kiri bawah, serta integrasi pemilih rute dan HUD panah kompas mata angin.
-- `indoor_routing.dart`: Mesin pencari rute koridor A* intra-lantai & lintas-lantai (`Lift` / `Tangga`), perhitungan azimuth dunia nyata (`worldBearingForPoints`), label mata angin Bahasa Indonesia, dan panduan belok relatif kompas (`shortestAngleDeltaDeg`, `relativeTurnGuidance`).
-- `building_footprint.dart`: Mesin *Footprint-First* berbasis poligon gedung OSM (preset lokal + Overpass API), proyeksi metrik lokal ENU, *Convex Hull + Rotating Calipers OBB*, ekstraksi `widthM x lengthM`, `uvPolygon`, auto 3-titik `FloorAlignment`, `clampToFootprint`, dan solver rotasi foto kompas (`solvePhotoRotationCwDeg`).
-- `gemini_key_pool.dart`: Router multi-key anti rate-limit (sliding-window **RPM, TPM, RPD** + least-loaded round-robin + failover HTTP 429/503/401/403 + fallback tier model `gemini-2.5-flash` -> `gemini-2.5-flash-lite` + auto-deteksi endpoint Vertex AI Express `AQ.` vs AI Studio `AIza`).
-- `plan_templates.dart` & `plan_drafts.dart`: 5 generator template denah kampus adaptif yang patuh terhadap siluet `uvPolygon` gedung, penyimpanan draf lokal `PlanLocalDraftStore`, dan konverter lantai bawaan terimplementasi (`rowFromImplementedFloor`).
-- `plan_editor.dart`: Studio Denah 2D full-canvas mobile-first (`EditMap.png`/`EditMap2.png`) dengan rasio kanvas dinamis `widthM/lengthM`, masking siluet L/U/T transparan saat ekspor PNG, mode `Pilih`/`Edit`/`Tambah`/`Rekomendasi`, `Draggable` langsung ke kanvas (drag-to-spawn), multi-select (*marquee* & aksi massal + 1 Undo), dan handle perpanjang/resize on-canvas >= `48x48 dp` (hingga `8.0x`).
-- `plan_symbols.dart`: Perpustakaan Grafik 10 kategori memadukan 41 aset simbol eksternal open-source (`assets/arahin/symbols/*.png`, dikompilasi dari SVG Pictogrammers MDI & Tabler Icons) dan vektor parametrik melar gaya Warm Paper.
-- `plan_alignment.dart` & `plan_geometry.dart`: Kalibrasi peta dengan `Auto OSM`, pratinjau siluet poligon OSM, tombol `Putar 90°` / `Balik 180°` / perbaikan urutan sudut, radius peta, dan pembacaan dimensi `widthM`/`lengthM`/`corridors` asli.
-- `plan_ai_standardizer.dart`: Pipeline AI `standardize` (deteksi `planCropBox`, pembacaan arah kompas `detectedNorthInImageDeg`, auto-crop & rotasi trace + fitting poligon) dan `recommendForFootprint`.
-- `management.dart` & `profile_photo.dart`: Autentikasi email + deep link `id.arahin.campus://auth/confirm`, lihat/sembunyikan sandi, ganti sandi, unggah avatar privat (`profile-photos`, dengan validasi header gambar), pemulihan draf lokal ke klaim, auto-registrasi gedung baru (`arahin_register_building_for_claim`), dan panel review klaim superadmin.
+- `campus_map.dart`: Peta luar OpenStreetMap universal tanpa label teknis `"Katalog Supabase"`, menyembunyikan kartu `Tower 2 ITS` saat GPS jauh (> 250 m) dan menampilkan tombol `+ Klaim bangunan di lokasi ini` untuk pengelola, gerbang radius berhisteresis (`IndoorRadiusGate`), overlay denah lantai langsung di atas gedung/rumah OSM, kapsul pemilih lantai kiri bawah (`10`, `7`, `6`), tombol cepat `Edit` & `Arahkan`, dan pin ruangan adaptif zoom.
+- `manual_building_picker.dart`, `my_buildings_page.dart`, `claim_building_page.dart`, `superadmin_review.dart`: Alur klaim bangunan universal di luar kampus (taruh pin & atur kotak manual di peta OSM + `CustomBuildingStore`), Tab 2 **Kelola Gedung** (CRUD daftar bangunan diklaim, edit info/kotak, batalkan/hapus klaim/draf), pengajuan klaim wajib profil lengkap + foto bukti kuat kepemilikan (`claim-proofs`) + minimal 1 denah awal, serta panel **Detail Verifikasi Superadmin** (avatar pemohon, seluruh data profil verifikasi, zoom bukti kuat, peta mini kotak bangunan, dan pratinjau denah awal).
+- `campus.dart`, `catalog.dart`, `location.dart`, `building_plans.dart`, `floor_view.dart`: Model gedung/lantai/ruangan (termasuk `Place.description`), `PlaceMetadataOverrideStore` (CRUD ubah/hapus nama, kategori, deskripsi ruang, & sembunyikan/pulihkan lantai bawaan), CRUD hapus lantai di `BuildingPlans`, pengeditan deskripsi ruang langsung dari bottom sheet ruang, serta tampilan navigasi turn-by-turn real-time.
+- `indoor_routing.dart` & `indoor_navigation_tracker.dart`: Mesin pencari rute koridor A* intra-lantai & lintas-lantai (`6 <-> 7 <-> 10` serta internal `Rumah Hikari`) dan pelacak navigasi belok real-time yang memadukan **kompas + sensor langkah (`StepSession`) + proyeksi GPS live** untuk mengganti instruksi secara otomatis (`Belok kiri` -> `Lurus` -> `Sebentar lagi belok` -> maju segmen -> `Anda tiba`) tanpa teks mata angin berlebih.
+- `building_footprint.dart`: Mesin geometri poligon bangunan OSM (preset lokal + Overpass API), proyeksi metrik lokal ENU, *Convex Hull + Rotating Calipers OBB*, ekstraksi `widthM x lengthM`, `uvPolygon`, auto 3-titik `FloorAlignment`, `clampToFootprint`, dan solver rotasi foto kompas.
+- `gemini_key_pool.dart`: Router multi-key anti rate-limit (sliding-window **RPM, TPM, RPD** + least-loaded round-robin + failover HTTP 429/503/401/403 + fallback tier model + auto-deteksi endpoint Vertex AI Express `AQ.` vs AI Studio `AIza`).
+- `plan_templates.dart`, `plan_intro_sheet.dart`, & `plan_drafts.dart`: 8 template adaptif mencakup **3 template rumah & hunian** (`house_floor1`, `house_upper`, `boarding_house`) dan 5 template kampus/kantor, layar pengantar jujur `PlanIntroSheet` saat tambah lantai, `PlanLocalDraftStore`, dan `PlaceMetadataOverrideStore`.
+- `plan_editor.dart`: Studio Denah 2D full-canvas mobile-first dengan input deskripsi ruang pada pin, filter template rumah/kampus, serta gerbang wajib konfirmasi arah Utara & penyesuaian manual kotak peta sebelum menyimpan draf maupun menerbitkan denah.
+- `plan_symbols.dart`: Perpustakaan Grafik 10 kategori (41 aset simbol eksternal open-source + jenis ruang hunian `bedroom`, `living`, `kitchen`, `garage`, `balcony`).
+- `plan_alignment.dart` & `plan_geometry.dart`: Kalibrasi manual arah Utara (`Atas = Utara/Timur/Selatan/Barat`, `Putar 90°`, `Balik 180°`, slider putar halus), 2 mode tempel manual di atas kotak peta (`Geser & skala manual` dan `Atur 3 sudut`), tombol bantu OSM opsional, radius peta, dan pembacaan `description`/`widthM`/`lengthM`/`corridors`.
+- `plan_ai_standardizer.dart`: Pipeline AI `standardize` dan `recommendForFootprint` (mendukung kategori rumah & gedung publik).
+- `management.dart`, `user_profile.dart`, & `profile_photo.dart`: Autentikasi email dengan alur **tautan konfirmasi utama** (`Saya sudah klik tautan · Masuk` + kode OTP opsional terlipat), `ProfileAvatarCache` + `ArahinUserAvatar` + hapus foto profil, serta CRUD lengkap **Profil Verifikasi Pemilik** (nama lengkap, alamat rumah, no. HP, no. KTP 16 digit tersamar default, media sosial, tempat & tanggal lahir, umur otomatis, hapus data profil, dan hapus akun dengan konfirmasi `HAPUS`).
 - `instruments.dart`, `steps.dart`, `survey.dart`: Bacaan sensor/langkah, survei checkpoint antar-ruang, kalibrasi panjang langkah, dan galat GPS terhadap alignment.
 
 ### Aset & Dokumentasi
 - `docs/GSM.md`: Graphic Standards Manual **Edisi 2.0 (Warm Paper Light Mode)**.
 - `docs/PRD.md`: Referensi produk awal (sebagian mendahului perubahan terakhir; cocokkan dengan kode aktif).
-- `assets/arahin/`: `splash.webp`, `banner-{welcome,roles,sensors,manager,login,register,settings}.webp`, `tower2.json` (Lantai 7 & Lantai 10 ruang `1001..1020` + koridor), `tower2-l7.png`, `tower2-l10.png`, `campus_buildings.json` (19 gedung ITS beserta poligon OSM), `symbols/*.png` + `symbols/svg/*.svg` + `symbols/LICENSES.md`.
+- `assets/arahin/`: `splash.webp`, `banner-{welcome,roles,sensors,manager,login,register,settings}.webp`, `tower2.json` (**Lantai 6 `601..605`**, **Lantai 7 `701..705`** dengan deskripsi `"Ruang co-working space dosen"` khusus pada `701`, dan **Lantai 10 `1001..1020`** + koridor), `tower2-l7.png`, `tower2-l10.png`, **`rumah_hikari.json`** & **`rumah-hikari-l1.png`** (crop bersih dari `assets/DenahTempatLain/DenahLantai1RumahHikari.jpg`, 7 ruang hunian + koridor internal + alignment `Jalan Ubud III` radius 20 m), `campus_buildings.json` (19 gedung ITS), `symbols/*.png` + `symbols/svg/*.svg` + `symbols/LICENSES.md`.
 - `assets/Inspirasi/`: Referensi gaya tema, layout pengaturan, dan studio floor plan dari pemilik proyek.
 
 ### Backend Supabase (`supabase/`)
@@ -61,9 +62,10 @@
 - `migrations/202612110003_indoor_plans.sql`: Tabel `public.indoor_plans` (satu dokumen per gedung+lantai, revisi optimistik) & bucket publik `floorplan-published`.
 - `migrations/202612110004_claim_draft_and_radius.sql`: Kewajiban draf denah awal pada klaim gedung & dukungan kolom/konfigurasi `radius_m`.
 - `migrations/202612110005_campus_buildings.sql`: Seed 19 gedung kampus ITS sekitar Tower 2 + RPC `arahin_register_building_for_claim`.
-- `functions/standardize-floorplan/index.ts`: Edge Function multi-key anti rate-limit (RPM/TPM/RPD + auto-endpoint `AQ.`/`AIza`), mendukung mode `standardize` (upload foto + crop/kompas) dan `recommend` (sesuai poligon gedung).
-- `check_superadmin.sql`, `seed_superadmin.sql`: Cek dan seed peran superadmin target **`otwkeeropa@gmail.com`** (mencabut peran akun lama `adminArahinMobile@gmail.com` tanpa menghapus akun Auth).
-- `supabase/README.md`: Panduan lengkap urutan migrasi (`0000`..`0005`), konfigurasi Auth Redirect URL, superadmin, serta penyetelan secret `GEMINI_API_KEYS` (Dashboard & CLI).
+- `migrations/202612120006_profiles_and_claim_proofs.sql`: Tabel privat `public.user_profiles` (RLS ketat pemilik saja), kategori/alamat/footprint pada `public.buildings`, kolom & bucket privat bukti kuat `claim-proofs`, izin baca avatar oleh superadmin & hapus avatar oleh pemilik, `grant delete on public.indoor_plans`, serta RPC CRUD lengkap (`arahin_submit_claim_with_proof`, `arahin_my_claims`, `arahin_update_building_info`, `arahin_cancel_my_claim`, `arahin_claim_review_detail`, `arahin_delete_my_account`).
+- `functions/standardize-floorplan/index.ts`: Edge Function multi-key anti rate-limit (RPM/TPM/RPD + auto-endpoint `AQ.`/`AIza`), mendukung mode `standardize` dan `recommend` (termasuk tata letak rumah & gedung publik).
+- `check_superadmin.sql`, `seed_superadmin.sql`: Cek dan seed peran superadmin target **`otwkeeropa@gmail.com`**.
+- `supabase/README.md`: Panduan lengkap urutan migrasi (`0000`..`0006`), konfigurasi Auth Redirect URL, superadmin, serta panduan lengkap penyetelan secret `GEMINI_API_KEYS` (Website Dashboard & CLI) dan penjelasan peran Supabase (utama produksi) vs `.env` lokal (cadangan R&D).
 
 ---
 
@@ -91,20 +93,19 @@
 ## 4. Status Verifikasi & Hal yang Masih Terbuka
 
 ### Sudah Terverifikasi
-- **Lokal:** `flutter analyze --no-pub` bersih (0 isu), **107/107 tes Flutter lulus** (termasuk suite baru `arahin_routing_test`, `arahin_ai_key_pool_test`, `arahin_footprint_autofit_test`, serta pembaruan `arahin_plan_test`, `arahin_campus_test`, `arahin_cloud_survey_test`).
-- **Perangkat Fisik (Samsung Galaxy A54):** APK debug (`--dart-define-from-file=.env`) terpasang dan diverifikasi langsung dengan 0 error `logcat`: pin 19 gedung kampus ITS, kapsul pemilih lantai kiri bawah `10`/`7` bergaya Google Maps, overlay Tower 2 ITS Lantai 7 & Lantai 10 (`1001..1020`), tombol langsung `Edit denah Lt. X` saat menyatu, fitur Direction dengan HUD panah kompas mata angin real-time, Studio Denah 2D baru, serta Pengaturan tanpa form input API key. Build APK final dengan 3 penyempurnaan visual terbaru (pil kompak Lantai 10, label pin Studio ringkas + toggle `Pin`, dan default rute lantai aktif) sudah selesai di `build/app/outputs/flutter-apk/app-debug.apk` (siap dipasang ulang saat kabel USB disambungkan kembali).
+- **Lokal:** `flutter analyze --no-pub --no-version-check` bersih (0 isu), **119/119 tes Flutter lulus** (seluruh 107 tes lama ditambah 5 suite baru: `arahin_universal_building_test`, `arahin_profile_claim_test`, `arahin_house_templates_test`, `arahin_turn_navigation_test`, dan `arahin_demo_floor6_crud_test`).
 - **Supabase Aktif (terverifikasi baca-saja via publishable key sebelumnya):**
-  - `buildings` berisi 1 gedung (`its-tower-2`) hingga migrasi `0005` dijalankan (klien sudah menampilkan 19 gedung ITS dari preset lokal gabungan).
+  - `buildings` berisi 1 gedung (`its-tower-2`) hingga migrasi `0005`/`0006` dijalankan (klien sudah menampilkan 19 gedung ITS + Rumah Hikari + bangunan custom lokal).
   - `arahin_managed_buildings` mengembalikan `its-tower-2` (klaim `approved` lama sudah ada).
   - `indoor_plans` aktif dan masih kosong (`[]`).
-  - Bucket `profile-photos`, `floorplan-drafts`, `floorplan-published` sudah ada.
+  - Bucket `profile-photos`, `floorplan-drafts`, `floorplan-published` sudah ada (`claim-proofs` dibuat di migrasi `0006`).
 
 ### Masih Terbuka (Butuh Eksekusi Admin di Supabase Dashboard & Uji Live)
-- [ ] Jalankan migrasi `202612110004_claim_draft_and_radius.sql` dan `202612110005_campus_buildings.sql` di SQL Editor (`postgres`).
+- [ ] Jalankan migrasi `202612110004_claim_draft_and_radius.sql`, `202612110005_campus_buildings.sql`, dan `202612120006_profiles_and_claim_proofs.sql` berurutan di SQL Editor (`postgres`).
 - [ ] Pastikan `otwkeeropa@gmail.com` terverifikasi di **Authentication -> Users**, lalu jalankan `check_superadmin.sql` dan `seed_superadmin.sql`.
 - [ ] Pastikan `id.arahin.campus://auth/confirm` terdaftar di **Authentication -> URL Configuration -> Redirect URLs**.
-- [ ] Setel secret `GEMINI_API_KEYS` (key yang dirotasi/dibatasi) di **Edge Functions -> Secrets** dan deploy `standardize-floorplan` (lihat `supabase/README.md` Bagian 6).
-- [ ] Uji end-to-end di proyek aktif pada HP fisik: konfirmasi email asli, upload avatar, login superadmin (`Tinjau klaim gedung`), ajukan & setujui klaim dengan denah awal pada salah satu gedung kampus lain, publikasikan lantai ke `indoor_plans`, lalu verifikasi overlay dari akun pengunjung.
+- [ ] Pastikan secret `GEMINI_API_KEYS` tersimpan di **Edge Functions -> Secrets** dan deploy [standardize-floorplan/index.ts](supabase/functions/standardize-floorplan/index.ts) (versi terbaru yang sudah mendukung rumah & gedung publik).
+- [ ] Uji end-to-end di proyek aktif pada HP fisik: konfirmasi email tautan, foto profil + hapus foto, isi profil verifikasi, ajukan klaim + foto bukti kuat, tinjau di Panel Superadmin, serta CRUD hapus lantai terbit.
 
 ---
 

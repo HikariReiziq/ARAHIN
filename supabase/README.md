@@ -24,6 +24,7 @@ Jalankan berkas migrasi di **Supabase Dashboard -> SQL Editor** dengan role `pos
 5. [202612110004_claim_draft_and_radius.sql](migrations/202612110004_claim_draft_and_radius.sql): Menambahkan tabel `public.claim_plan_drafts`, mewajibkan minimal 1 lantai denah awal melalui RPC `arahin_submit_claim_with_plan`, menampilkan pratinjau draf pada superadmin (`arahin_claim_draft`), serta otomatis menerbitkan draf ke `public.indoor_plans` saat klaim disetujui.
    - Catatan: Migrasi `0004` mengganti signature `arahin_pending_claims()` memakai `DROP FUNCTION IF EXISTS` sebelum `CREATE FUNCTION`. Ini aman dan disengaja.
 6. [202612110005_campus_buildings.sql](migrations/202612110005_campus_buildings.sql): Menambahkan 18 gedung kampus ITS sekitar Tower 2 (MIPA Tower, Matematika, Fisika, Statistika, Kimia, Biologi FMIPA, Theater A/B/C, Teknik Elektro, Teknik Komputer, Teknik Fisika, Sistem Informasi, Perpustakaan, Rektorat, Kantin Pusat, Masjid Manarul Ilmi, SCC) ke `public.buildings` + RPC `arahin_register_building_for_claim` untuk klaim gedung baru dari peta OSM.
+7. [202612120006_profiles_and_claim_proofs.sql](migrations/202612120006_profiles_and_claim_proofs.sql): Menambahkan tabel profil verifikasi privat `public.user_profiles` (RLS ketat pemilik saja), kategori & kotak footprint pada `public.buildings`, kolom & bucket privat bukti kuat kepemilikan `claim-proofs`, akses baca avatar pemohon bagi superadmin + hak hapus foto profil bagi pemilik, hak `DELETE` pada `public.indoor_plans`, serta RPC CRUD lengkap (`arahin_submit_claim_with_proof`, `arahin_my_claims`, `arahin_update_building_info`, `arahin_cancel_my_claim`, `arahin_claim_review_detail`, `arahin_delete_my_account`).
 
 ## 3. Pengaturan Authentication dan Konfirmasi Email Android
 
@@ -65,23 +66,28 @@ order by c.building_id, c.created_at;
 
 Pengguna aplikasi **tidak pernah diminta memasukkan API key**. Seluruh permintaan AI mendukung rotasi multi-key anti rate limit (**RPM, TPM, RPD**) dan auto-deteksi endpoint (`AQ.` -> Vertex AI Express Mode `aiplatform.googleapis.com`; `AIza` -> Gemini Developer API `generativelanguage.googleapis.com`).
 
+### Peran Supabase Edge Function vs `.env` Lokal
+
+- **Supabase Edge Function (`GEMINI_API_KEYS` di Secrets) = Jalur UTAMA (Produksi).** Key aman di server Supabase, tidak pernah tertanam di dalam APK yang dibagikan ke orang lain, dan bisa diganti tanpa build ulang APK.
+- **File `.env` lokal = Jalur CADANGAN khusus pengembangan (R&D) di perangkat Anda.** Selama Edge Function belum dideploy, aplikasi otomatis jatuh ke `.env` lokal agar fitur AI tetap berjalan saat pengujian. Menjelang rilis publik, hapus `GEMINI_API_KEYS` dari `.env` klien.
+
 ### Cara Menyetel Secret `GEMINI_API_KEYS` di Supabase (Produksi, Direkomendasikan)
 
-#### Opsi 1: Lewat Supabase Dashboard (Tanpa CLI)
+#### Opsi 1: Lewat Website Supabase Dashboard (Tanpa CLI)
 1. Buka proyek Anda di **Supabase Dashboard**.
-2. Masuk ke menu **Edge Functions -> Secrets** (atau **Project Settings -> Edge Functions**).
+2. Masuk ke menu **Edge Functions -> Secrets**.
 3. Klik **Add new secret**:
    - **Name:** `GEMINI_API_KEYS`
-   - **Value:** `<KEY_UTAMA>,<KEY_CADANGAN>` *(pisahkan dengan koma tanpa spasi)*
-4. Opsional: Anda juga dapat menyetel `GEMINI_FLOORPLAN_MODELS` (default: `gemini-2.5-flash,gemini-2.5-flash-lite`), `GEMINI_MAX_RPM_PER_KEY` (default: `10`), `GEMINI_MAX_TPM_PER_KEY` (default: `200000`), dan `GEMINI_MAX_RPD_PER_KEY` (default: `250`).
-5. Deploy fungsi [standardize-floorplan/index.ts](functions/standardize-floorplan/index.ts).
+   - **Value:** `<KEY_UTAMA>,<KEY_CADANGAN>` *(pisahkan dengan koma tanpa spasi dan tanpa menekan Enter di tengah key)*
+4. Klik **Save**. Opsional: Anda juga dapat menyetel `GEMINI_FLOORPLAN_MODELS` (default: `gemini-2.5-flash,gemini-2.5-flash-lite`), `GEMINI_MAX_RPM_PER_KEY` (default: `10`), `GEMINI_MAX_TPM_PER_KEY` (default: `200000`), dan `GEMINI_MAX_RPD_PER_KEY` (default: `250`).
+5. Buka menu **Edge Functions -> Deploy a new function -> Via Editor**, beri nama persis `standardize-floorplan`, tempel seluruh isi [standardize-floorplan/index.ts](functions/standardize-floorplan/index.ts), pastikan **Enforce JWT verification** aktif, lalu klik **Deploy function**.
 
-#### Opsi 2: Lewat Supabase CLI (1 Baris)
+#### Opsi 2: Lewat Supabase CLI (Terminal)
 ```bash
-supabase login
-supabase link --project-ref <PROJECT_REF_ANDA>
-supabase secrets set GEMINI_API_KEYS="<KEY_UTAMA>,<KEY_CADANGAN>"
-supabase functions deploy standardize-floorplan
+npx supabase login
+npx supabase link --project-ref <PROJECT_REF_ANDA>
+npx supabase secrets set GEMINI_API_KEYS="<KEY_UTAMA>,<KEY_CADANGAN>"
+npx supabase functions deploy standardize-floorplan
 ```
 
 ### Jalur Cadangan Uji Lokal (`.env` Ter-ignore Git)

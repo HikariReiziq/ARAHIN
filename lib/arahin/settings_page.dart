@@ -3,8 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'brand.dart';
-import 'gemini_key_pool.dart';
 import 'management.dart';
+import 'profile_photo.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -16,7 +16,7 @@ class SettingsPage extends StatefulWidget {
     required this.onSwitchMode,
     required this.onOpenAccount,
     required this.onOpenSensors,
-    this.onOpenStudio,
+    this.onOpenBuildings,
   });
 
   final SupabaseClient? client;
@@ -26,7 +26,7 @@ class SettingsPage extends StatefulWidget {
   final VoidCallback onSwitchMode;
   final VoidCallback onOpenAccount;
   final VoidCallback onOpenSensors;
-  final VoidCallback? onOpenStudio;
+  final VoidCallback? onOpenBuildings;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -75,7 +75,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final roleLabel = isSuperadmin
         ? 'Superadmin'
         : widget.managerMode
-        ? 'Pengelola Gedung'
+        ? 'Pengelola Bangunan'
         : 'Pengunjung';
 
     return ListView(
@@ -95,18 +95,19 @@ class _SettingsPageState extends State<SettingsPage> {
                 padding: const EdgeInsets.all(16),
                 child: Row(
                   children: [
-                    CircleAvatar(
+                    ArahinUserAvatar(
+                      client: widget.client,
+                      userId: user?.id,
                       radius: 27,
                       backgroundColor: widget.managerMode
                           ? p.terracottaSoft
                           : p.forestSoft,
-                      child: Icon(
-                        user == null
-                            ? Icons.person_outline_rounded
-                            : Icons.verified_user_outlined,
-                        color: widget.managerMode ? p.terracotta : p.forest,
-                        size: 26,
-                      ),
+                      foregroundColor: widget.managerMode
+                          ? p.terracotta
+                          : p.forest,
+                      fallbackIcon: user == null
+                          ? Icons.person_outline_rounded
+                          : Icons.verified_user_outlined,
                     ),
                     const SizedBox(width: 14),
                     Expanded(
@@ -136,7 +137,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                 child: Text(
                                   user == null
                                       ? 'Masuk atau daftar'
-                                      : 'Kelola akun & foto',
+                                      : 'Profil & verifikasi',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: text.bodySmall,
@@ -173,30 +174,13 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: isSuperadmin
+                child: widget.managerMode && widget.onOpenBuildings != null
                     ? _QuickActionCard(
-                        icon: Icons.fact_check_outlined,
-                        title: 'Tinjau klaim gedung',
-                        accentBg: p.terracottaSoft,
-                        accentFg: p.terracotta,
-                        onTap: () async {
-                          await Navigator.push(
-                            context,
-                            MaterialPageRoute<void>(
-                              builder: (_) =>
-                                  ClaimReviewPage(client: widget.client!),
-                            ),
-                          );
-                          if (mounted) _loadStatus();
-                        },
-                      )
-                    : widget.managerMode && widget.onOpenStudio != null
-                    ? _QuickActionCard(
-                        icon: Icons.architecture_rounded,
-                        title: 'Studio denah',
+                        icon: Icons.domain_rounded,
+                        title: 'Kelola gedung',
                         accentBg: p.forestSoft,
                         accentFg: p.forest,
-                        onTap: widget.onOpenStudio!,
+                        onTap: widget.onOpenBuildings!,
                       )
                     : _QuickActionCard(
                         icon: Icons.sensors_rounded,
@@ -208,6 +192,32 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
+          if (isSuperadmin) ...[
+            const SizedBox(height: 14),
+            ArahinSectionCard(
+              title: 'Panel Superadmin',
+              children: [
+                _SettingsRow(
+                  icon: Icons.fact_check_outlined,
+                  iconBg: p.terracottaSoft,
+                  iconFg: p.terracotta,
+                  title: 'Tinjau klaim & profil pemohon',
+                  subtitle:
+                      'Lihat identitas pemohon, foto profil, bukti kepemilikan, dan denah awal',
+                  onTap: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            ClaimReviewPage(client: widget.client!),
+                      ),
+                    );
+                    if (mounted) _loadStatus();
+                  },
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 18),
         ],
         ArahinSectionCard(
@@ -228,7 +238,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Buka denah saat dekat gedung',
+                          'Buka denah saat dekat bangunan',
                           style: text.titleMedium,
                         ),
                         Text(
@@ -247,9 +257,9 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             if (widget.client != null)
               _SettingsRow(
-                icon: Icons.account_circle_outlined,
-                title: 'Akun dan klaim gedung',
-                subtitle: email ?? 'Masuk, daftar, atau kelola klaim',
+                icon: Icons.badge_outlined,
+                title: 'Profil akun & verifikasi',
+                subtitle: email ?? 'Masuk, daftar, atau lengkapi data akun',
                 onTap: widget.onOpenAccount,
               ),
           ],
@@ -283,7 +293,7 @@ class _SettingsPageState extends State<SettingsPage> {
         if (widget.client != null && widget.managerMode) ...[
           const SizedBox(height: 18),
           ArahinSectionCard(
-            title: 'Studio dan layanan AI',
+            title: 'Layanan denah pintar',
             children: [
               Padding(
                 padding: const EdgeInsets.symmetric(
@@ -293,7 +303,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: Row(
                   children: [
                     ArahinIconBadge(
-                      icon: Icons.auto_fix_high_rounded,
+                      icon: Icons.architecture_rounded,
                       background: p.forestSoft,
                       foreground: p.forest,
                     ),
@@ -303,14 +313,12 @@ class _SettingsPageState extends State<SettingsPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'AI Perapi & Rekomendasi Denah',
+                            'Perapi & rekomendasi denah aktif',
                             style: text.titleMedium,
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            GeminiKeyPoolRouter.loadEnvKeys().isNotEmpty
-                                ? 'Dikelola otomatis oleh ARAHIN (${GeminiKeyPoolRouter.loadEnvKeys().length} jalur kunci rotasi anti rate-limit)'
-                                : 'Dikelola otomatis lewat server ARAHIN · tanpa perlu input API key',
+                            'Rekomendasi tata letak rumah maupun gedung berjalan otomatis dari layanan ARAHIN.',
                             style: text.bodySmall,
                           ),
                         ],

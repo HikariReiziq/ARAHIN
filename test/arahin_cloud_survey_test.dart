@@ -334,7 +334,17 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Gedung Uji ARAHIN'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Gedung Uji ARAHIN'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.widgetWithText(FilledButton, 'Ajukan klaim'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       final disabledBtn = tester.widget<FilledButton>(
         find.widgetWithText(FilledButton, 'Ajukan klaim'),
       );
@@ -379,7 +389,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.drag(find.byType(ListView), const Offset(0, -350));
+      await tester.scrollUntilVisible(
+        find.text('Ajukan klaim'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('Ajukan klaim'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Ajukan klaim'));
       await tester.pumpAndSettle();

@@ -1,0 +1,85 @@
+{
+  "id": "rumah-hikari",
+  "name": "Rumah Hikari",
+  "category": "house",
+  "address": "Jalan Ubud III, Surabaya",
+  "latitude": -7.3377398,
+  "longitude": 112.7888014,
+  "floors": [
+    {
+      "number": 1,
+      "image": "assets/arahin/rumah-hikari-l1.png",
+      "widthM": 6.0,
+      "lengthM": 10.0,
+      "alignment": {
+        "verified": true,
+        "orientationConfirmed": true,
+        "radiusM": 20,
+        "topLeft": [-7.3377847, 112.7888286],
+        "topRight": [-7.3377847, 112.7887742],
+        "bottomLeft": [-7.3376949, 112.7888286]
+      },
+      "corridors": [
+        [[1.4, 7.8], [4.4, 6.4]],
+        [[4.4, 6.4], [4.8, 5.5]],
+        [[4.8, 5.5], [4.0, 4.4]],
+        [[4.0, 4.4], [5.2, 3.3]],
+        [[4.0, 4.4], [2.8, 3.0]],
+        [[2.8, 3.0], [1.1, 4.5]],
+        [[2.8, 3.0], [1.7, 1.8]],
+        [[2.8, 3.0], [4.5, 1.5]]
+      ],
+      "places": [
+        {
+          "id": "dapur",
+          "name": "Dapur & Ruang Makan",
+          "kind": "kitchen",
+          "xM": 1.7,
+          "yM": 1.8
+        },
+        {
+          "id": "kamar-mandi",
+          "name": "Kamar Mandi",
+          "kind": "toilet",
+          "xM": 4.5,
+          "yM": 1.5
+        },
+        {
+          "id": "kamar-tidur-1",
+          "name": "Kamar Tidur",
+          "kind": "bedroom",
+          "xM": 1.1,
+          "yM": 4.5
+        },
+        {
+          "id": "ruang-tamu",
+          "name": "Ruang Tamu",
+          "kind": "living",
+          "xM": 4.0,
+          "yM": 4.4
+        },
+        {
+          "id": "tangga-l1",
+          "name": "Tangga ke Lantai 2",
+          "kind": "stairs",
+          "xM": 5.2,
+          "yM": 3.3
+        },
+        {
+          "id": "carport",
+          "name": "Carport",
+          "kind": "garage",
+          "xM": 1.4,
+          "yM": 7.8
+        },
+        {
+          "id": "teras",
+          "name": "Teras Depan",
+          "kind": "exit",
+          "xM": 4.4,
+          "yM": 6.4
+        }
+      ]
+    }
+  ]
+}

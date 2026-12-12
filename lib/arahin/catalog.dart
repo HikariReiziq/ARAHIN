@@ -15,6 +15,9 @@ class BuildingPin {
     required this.id,
     required this.name,
     required this.center,
+    this.category = 'campus',
+    this.address = '',
+    this.footprintJson,
   });
 
   BuildingPin.fromJson(Map<String, dynamic> data)
@@ -23,10 +26,28 @@ class BuildingPin {
       center = LatLng(
         (data['latitude'] as num).toDouble(),
         (data['longitude'] as num).toDouble(),
-      );
+      ),
+      category = (data['category'] as String?) ?? 'campus',
+      address = (data['address'] as String?) ?? '',
+      footprintJson = data['footprint_json'] is Map
+          ? Map<String, dynamic>.from(data['footprint_json'] as Map)
+          : null;
 
   final String id, name;
   final LatLng center;
+  final String category;
+  final String address;
+  final Map<String, dynamic>? footprintJson;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'latitude': center.latitude,
+    'longitude': center.longitude,
+    'category': category,
+    'address': address,
+    if (footprintJson != null) 'footprint_json': footprintJson,
+  };
 }
 
 class CampusCatalog extends ChangeNotifier {
@@ -38,10 +59,11 @@ class CampusCatalog extends ChangeNotifier {
   List<BuildingPin> _cloudPins = [];
   List<BuildingPin> _bundledPins = [];
   List<BuildingPin> pins = [];
-  String status = 'Memuat katalog kampus…';
+  String status = 'Memuat data bangunan…';
   Set<String>? managed;
   bool loading = false;
   bool hasCatalog = false;
+  bool offline = false;
   bool _closed = false;
 
   Future<void> _loadBundledPresets() async {
@@ -54,7 +76,7 @@ class CampusCatalog extends ChangeNotifier {
     _rebuildMergedPins();
     if (!hasCatalog) {
       hasCatalog = true;
-      status = 'Katalog kampus · ${pins.length} gedung';
+      status = 'Data bangunan siap';
     }
     notifyListeners();
   }
@@ -84,7 +106,7 @@ class CampusCatalog extends ChangeNotifier {
               .toList();
           _rebuildMergedPins();
           hasCatalog = true;
-          status = 'Katalog tersimpan · memeriksa pembaruan';
+          status = 'Data tersimpan · memeriksa pembaruan';
           notifyListeners();
         }
       } catch (_) {
@@ -100,7 +122,8 @@ class CampusCatalog extends ChangeNotifier {
       _cloudPins = rows.map(BuildingPin.fromJson).toList();
       _rebuildMergedPins();
       hasCatalog = true;
-      status = 'Katalog Supabase · ${pins.length} gedung';
+      offline = false;
+      status = 'Data peta terbaru';
       if (!_closed) notifyListeners();
       try {
         final managedRows = await client
@@ -119,9 +142,10 @@ class CampusCatalog extends ChangeNotifier {
         /* The current online result is still usable. */
       }
     } catch (_) {
+      offline = true;
       status = pins.isEmpty
-          ? 'Katalog tidak terhubung · denah lokal tersedia'
-          : 'Katalog tersimpan · offline';
+          ? 'Mode offline · denah lokal tersedia'
+          : 'Data tersimpan · offline';
     } finally {
       loading = false;
       if (!_closed) notifyListeners();

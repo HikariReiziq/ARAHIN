@@ -109,8 +109,8 @@ class PlanAiStandardizer {
         'stairs_straight, lift_box, door, door_double, door_sliding, window, window_wide, toilet, sink, kitchen, '
         'furniture, meeting_table, chair, sofa, cabinet, whiteboard, road, zebra_cross, traffic_arrow, medical, '
         'fire_ext, exit_sign, assembly_point, info_point, sign, text, pin. '
-        '5) Untuk setiap ruang kelas, ruang dosen, lab, lift, tangga, toilet, musala, pantry, atau pintu utama, tambahkan elemen tool="pin" '
-        'dengan label ruang yang jelas dan roomKind dari: classroom, lab, lift, stairs, toilet, exit, office, canteen, prayer, medical, checkpoint. '
+        '5) Untuk setiap ruang kelas, ruang dosen, kamar tidur, ruang tamu, dapur, garasi, balkon, lab, lift, tangga, toilet, musala, pantry, atau pintu utama, tambahkan elemen tool="pin" '
+        'dengan label ruang yang jelas dan roomKind dari: classroom, lab, lift, stairs, toilet, exit, office, canteen, prayer, medical, bedroom, living, kitchen, garage, balcony, checkpoint. '
         'Maksimal 120 elemen paling penting agar denah bersih dan mudah diedit.';
   }
 
@@ -124,17 +124,23 @@ class PlanAiStandardizer {
       for (final p in footprint.uvPolygon)
         '[${p.u.toStringAsFixed(3)},${p.v.toStringAsFixed(3)}]',
     ].join(',');
-    return 'Kamu adalah arsitek denah 2D kampus untuk aplikasi ARAHIN. '
-        'Buat denah lantai $floorNumber untuk gedung "$buildingName" dengan ukuran nyata '
+    final isResidential =
+        (templateId ?? '').startsWith('house') ||
+        templateId == 'boarding_house';
+    final domainNote = isResidential
+        ? 'Gunakan tata letak rumah tinggal atau hunian (Kamar Tidur, Ruang Tamu, Ruang Keluarga, Dapur, Kamar Mandi, Carport, Teras, Tangga, Balkon) dengan roomKind: bedroom, living, kitchen, toilet, stairs, garage, balcony, exit.'
+        : 'Sertakan ruang-ruang kontekstual untuk $buildingName, koridor utama, tangga, lift, toilet, dan pin ruangan (roomKind valid).';
+    return 'Kamu adalah arsitek denah 2D untuk aplikasi ARAHIN. '
+        'Buat denah lantai $floorNumber untuk bangunan "$buildingName" dengan ukuran nyata '
         '${footprint.widthM.toStringAsFixed(1)}m x ${footprint.lengthM.toStringAsFixed(1)}m '
         '(bentuk: ${footprint.shapeLabel}, batas poligon UV ternormalisasi: [$uvList], '
         'gaya template acuan: ${templateId ?? "otomatis"}). '
-        'Semua ruangan, koridor, tangga, lift, toilet, dan pin WAJIB berada di dalam batas poligon UV tersebut '
-        '(koordinat x dan y antara 0.06 dan 0.94) agar saat ditimpa di peta OpenStreetMap tidak keluar dari bentuk gedung. '
+        'Semua ruangan, koridor, tangga, dan pin WAJIB berada di dalam batas poligon UV tersebut '
+        '(koordinat x dan y antara 0.06 dan 0.94) agar rapi saat disesuaikan di atas kotak peta. '
         'Kembalikan HANYA objek JSON valid: '
         '{"floorName": string, "corridors": [[[number, number], [number, number]]], '
         '"elements": [{"tool": string, "label": string, "x": number, "y": number, "scale": number, "wScale": number, "hScale": number, "angle": number, "roomKind": string?}]}. '
-        'Sertakan ruang-ruang kontekstual untuk $buildingName, koridor utama, tangga, lift, toilet, dan pin ruangan (roomKind valid). '
+        '$domainNote '
         'Maksimal 90 elemen rapi dan seimbang.';
   }
 

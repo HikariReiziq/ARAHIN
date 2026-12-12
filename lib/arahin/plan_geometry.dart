@@ -40,6 +40,9 @@ CampusFloor publishedFloor(Json row) {
             'id': e['id'],
             'name': e['label'],
             'kind': (e['roomKind'] as String?) ?? 'checkpoint',
+            if (e['description'] is String &&
+                (e['description'] as String).trim().isNotEmpty)
+              'description': (e['description'] as String).trim(),
             'xM': (e['x'] as num).toDouble().clamp(0.0, 1.0) * widthM,
             'yM': (e['y'] as num).toDouble().clamp(0.0, 1.0) * lengthM,
           },

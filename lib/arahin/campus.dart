@@ -25,6 +25,19 @@ class CampusBuilding {
     jsonDecode(await rootBundle.loadString('assets/arahin/tower2.json')),
   );
 
+  /// Loads additional bundled buildings (such as residential test floor plans).
+  static Future<Map<String, CampusBuilding>> loadBundledExtras() async {
+    final extras = <String, CampusBuilding>{};
+    for (final path in const ['assets/arahin/rumah_hikari.json']) {
+      try {
+        final raw = jsonDecode(await rootBundle.loadString(path)) as Json;
+        final id = (raw['id'] as String?) ?? 'rumah-hikari';
+        extras[id] = CampusBuilding.fromJson(raw);
+      } catch (_) {}
+    }
+    return extras;
+  }
+
   final String name;
   final LatLng center;
   final List<CampusFloor> floors;
@@ -81,6 +94,16 @@ class CorridorSegment {
 }
 
 class CampusFloor {
+  CampusFloor({
+    required this.number,
+    required this.image,
+    required this.width,
+    required this.length,
+    required this.alignment,
+    required this.places,
+    this.corridors = const [],
+  });
+
   CampusFloor.fromJson(Json data)
     : number = data['number'],
       image = data['image'],
@@ -96,6 +119,25 @@ class CampusFloor {
       throw const FormatException('Geometri lantai tidak valid');
     }
   }
+
+  CampusFloor copyWith({
+    int? number,
+    String? image,
+    double? width,
+    double? length,
+    FloorAlignment? alignment,
+    List<Place>? places,
+    List<CorridorSegment>? corridors,
+  }) => CampusFloor(
+    number: number ?? this.number,
+    image: image ?? this.image,
+    width: width ?? this.width,
+    length: length ?? this.length,
+    alignment: alignment ?? this.alignment,
+    places: places ?? this.places,
+    corridors: corridors ?? this.corridors,
+  );
+
   final int number;
   final String image;
   final double width, length;
@@ -195,14 +237,48 @@ class IndoorRadiusGate {
 }
 
 class Place {
+  const Place({
+    required this.id,
+    required this.name,
+    required this.kind,
+    required this.x,
+    required this.y,
+    this.description,
+  });
+
   Place.fromJson(Json data)
     : id = data['id'],
       name = data['name'],
       kind = data['kind'],
       x = (data['xM'] as num).toDouble(),
-      y = (data['yM'] as num).toDouble();
+      y = (data['yM'] as num).toDouble(),
+      description = _cleanDescription(data['description']);
+
+  static String? _cleanDescription(dynamic raw) {
+    if (raw is! String) return null;
+    final trimmed = raw.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  Place copyWith({
+    String? name,
+    String? kind,
+    double? x,
+    double? y,
+    String? description,
+    bool clearDescription = false,
+  }) => Place(
+    id: id,
+    name: name ?? this.name,
+    kind: kind ?? this.kind,
+    x: x ?? this.x,
+    y: y ?? this.y,
+    description: clearDescription ? null : (description ?? this.description),
+  );
+
   final String id, name, kind;
   final double x, y;
+  final String? description;
 }
 
 String cardinal(double degrees) => const [

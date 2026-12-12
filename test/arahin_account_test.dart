@@ -146,7 +146,13 @@ void main() {
       await tester.ensureVisible(find.text('Daftar'));
       await tester.tap(find.text('Daftar'));
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Kirim ulang email konfirmasi'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.ensureVisible(find.text('Kirim ulang email konfirmasi'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Kirim ulang email konfirmasi'));
       await tester.pumpAndSettle();
       expect(redirects, {

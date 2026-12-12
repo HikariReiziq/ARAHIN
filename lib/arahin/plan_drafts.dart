@@ -132,6 +132,8 @@ class PlanLocalDraftStore {
           'hScale': 1.0,
           'angle': 0.0,
           'roomKind': p.kind,
+          if (p.description != null && p.description!.trim().isNotEmpty)
+            'description': p.description!.trim(),
         },
     ];
 
@@ -152,5 +154,132 @@ class PlanLocalDraftStore {
           'corridors': [for (final c in floor.corridors) c.toJson()],
       },
     };
+  }
+}
+
+/// Persistent local CRUD store for room metadata overrides (name, kind,
+/// manual description, and deleted room pins) as well as hidden/deleted
+/// bundled floor flags so managers can immediately edit or delete room info
+/// even on offline bundled floors.
+class PlaceMetadataOverrideStore {
+  const PlaceMetadataOverrideStore._();
+
+  static String _placeKey(String buildingId, int floorNumber) =>
+      'arahin.place_meta.v1.$buildingId.$floorNumber';
+
+  static String _hiddenFloorsKey(String buildingId) =>
+      'arahin.hidden_floors.v1.$buildingId';
+
+  static Future<Map<String, Json>> loadForFloor(
+    String buildingId,
+    int floorNumber,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_placeKey(buildingId, floorNumber));
+      if (raw == null) return const {};
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      return {
+        for (final entry in decoded.entries)
+          if (entry.value is Map)
+            entry.key: Map<String, dynamic>.from(entry.value as Map),
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  static Future<void> saveOverride({
+    required String buildingId,
+    required int floorNumber,
+    required String placeId,
+    String? name,
+    String? kind,
+    String? description,
+    bool deleted = false,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final current = Map<String, Json>.from(
+      await loadForFloor(buildingId, floorNumber),
+    );
+    current[placeId] = {
+      if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+      if (kind != null && kind.trim().isNotEmpty) 'kind': kind.trim(),
+      'description': (description ?? '').trim(),
+      if (deleted) 'deleted': true,
+    };
+    await prefs.setString(_placeKey(buildingId, floorNumber), jsonEncode(current));
+  }
+
+  static Future<void> clearForFloor(String buildingId, int floorNumber) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_placeKey(buildingId, floorNumber));
+    } catch (_) {}
+  }
+
+  static Future<CampusFloor> applyToFloor(
+    String buildingId,
+    CampusFloor floor,
+  ) async {
+    final map = await loadForFloor(buildingId, floor.number);
+    if (map.isEmpty) return floor;
+    final updated = <Place>[];
+    for (final p in floor.places) {
+      final ov = map[p.id];
+      if (ov == null) {
+        updated.add(p);
+        continue;
+      }
+      if (ov['deleted'] == true) continue;
+      final desc = (ov['description'] as String?)?.trim();
+      updated.add(
+        p.copyWith(
+          name: (ov['name'] as String?)?.trim().isNotEmpty == true
+              ? (ov['name'] as String).trim()
+              : p.name,
+          kind: (ov['kind'] as String?)?.trim().isNotEmpty == true
+              ? (ov['kind'] as String).trim()
+              : p.kind,
+          description: desc != null && desc.isNotEmpty ? desc : null,
+          clearDescription: desc == null || desc.isEmpty,
+        ),
+      );
+    }
+    return floor.copyWith(places: updated);
+  }
+
+  static Future<Set<int>> hiddenBundledFloors(String buildingId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = prefs.getStringList(_hiddenFloorsKey(buildingId)) ?? const [];
+      return {for (final s in list) if (int.tryParse(s) != null) int.parse(s)};
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  static Future<void> hideBundledFloor(String buildingId, int floorNumber) async {
+    final prefs = await SharedPreferences.getInstance();
+    final set = await hiddenBundledFloors(buildingId);
+    set.add(floorNumber);
+    await prefs.setStringList(
+      _hiddenFloorsKey(buildingId),
+      [for (final n in set) n.toString()],
+    );
+  }
+
+  static Future<void> unhideBundledFloor(
+    String buildingId,
+    int floorNumber,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    final set = await hiddenBundledFloors(buildingId);
+    if (set.remove(floorNumber)) {
+      await prefs.setStringList(
+        _hiddenFloorsKey(buildingId),
+        [for (final n in set) n.toString()],
+      );
+    }
   }
 }

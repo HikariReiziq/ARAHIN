@@ -42,6 +42,8 @@ class PlanEditor extends StatefulWidget {
     this.row,
     this.draftMode = false,
     this.canPublish = true,
+    this.initialFootprint,
+    this.openRecommendOnStart = false,
     this.aiStandardizer,
     this.footprintService,
   });
@@ -57,6 +59,8 @@ class PlanEditor extends StatefulWidget {
   /// When false (manager claim not yet approved or offline), saves to
   /// [PlanLocalDraftStore] and lets the user keep working safely in draft mode.
   final bool canPublish;
+  final BuildingFootprint? initialFootprint;
+  final bool openRecommendOnStart;
   final PlanAiStandardizer? aiStandardizer;
   final BuildingFootprintService? footprintService;
 
@@ -96,7 +100,10 @@ class _PlanEditorState extends State<PlanEditor> {
   /// Stable element-ID multi-selection set (supports single & batch actions).
   final Set<String> selectedIds = <String>{};
   _EditorMode mode = _EditorMode.select;
-  _DockTab dockTab = _DockTab.symbols;
+  late _DockTab dockTab = widget.openRecommendOnStart
+      ? _DockTab.recommend
+      : _DockTab.symbols;
+  String? templateCategoryFilter;
   SymbolCategory activeCategory = SymbolCategory.wall;
   String tool = 'wall';
   String query = '';
@@ -124,7 +131,17 @@ class _PlanEditorState extends State<PlanEditor> {
   @override
   void initState() {
     super.initState();
-    footprint = BuildingFootprint.fromDocumentMeta(doc);
+    footprint =
+        BuildingFootprint.fromDocumentMeta(doc) ??
+        widget.initialFootprint ??
+        (widget.pin.footprintJson == null
+            ? null
+            : BuildingFootprint.fromDocumentMeta({
+                'alignment': widget.pin.footprintJson,
+              }));
+    if (footprint != null) {
+      alignment ??= footprint!.toAlignmentJson();
+    }
     _loadBuildingFootprint();
   }
 
@@ -369,14 +386,16 @@ class _PlanEditorState extends State<PlanEditor> {
     }
   }
 
-  Future<({String label, String? roomKind})?> _labelDialog({
+  Future<({String label, String? roomKind, String? description})?> _labelDialog({
     required String kind,
     String initialLabel = '',
     String initialRoomKind = 'classroom',
+    String initialDescription = '',
   }) async {
     var text = initialLabel;
     var roomKind = initialRoomKind;
-    return showDialog<({String label, String? roomKind})>(
+    var description = initialDescription;
+    return showDialog<({String label, String? roomKind, String? description})>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
@@ -394,12 +413,23 @@ class _PlanEditorState extends State<PlanEditor> {
                   autofocus: true,
                   decoration: InputDecoration(
                     labelText: kind == 'pin'
-                        ? 'Nama ruang (mis. Kelas 704, Ruang Dosen 1001)'
+                        ? 'Nama ruang (mis. Kelas 704, Kamar Tidur)'
                         : 'Isi teks label',
                   ),
                   onChanged: (v) => text = v,
                 ),
                 if (kind == 'pin') ...[
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    initialValue: initialDescription,
+                    maxLines: 3,
+                    maxLength: 240,
+                    decoration: const InputDecoration(
+                      labelText: 'Deskripsi ruang (opsional)',
+                      hintText: 'Contoh: Ruang co-working space dosen',
+                    ),
+                    onChanged: (v) => description = v,
+                  ),
                   const SizedBox(height: 10),
                   Text(
                     'Kategori pin ruangan',
@@ -432,9 +462,13 @@ class _PlanEditorState extends State<PlanEditor> {
             FilledButton(
               onPressed: () {
                 if (text.trim().isNotEmpty) {
+                  final cleanDesc = description.trim();
                   Navigator.pop(ctx, (
                     label: text.trim(),
                     roomKind: kind == 'pin' ? roomKind : null,
+                    description: kind == 'pin' && cleanDesc.isNotEmpty
+                        ? cleanDesc
+                        : null,
                   ));
                 }
               },
@@ -454,11 +488,13 @@ class _PlanEditorState extends State<PlanEditor> {
     tool = kind;
     String label;
     String? roomKind;
+    String? description;
     if (kind == 'text' || kind == 'pin') {
       final result = await _labelDialog(kind: kind);
       if (!mounted || result == null) return;
       label = result.label;
       roomKind = result.roomKind;
+      description = result.description;
     } else {
       label = planSymbolsById[kind]?.label ?? kind;
     }
@@ -481,6 +517,7 @@ class _PlanEditorState extends State<PlanEditor> {
         'hScale': 1.0,
         'angle': 0.0,
         'roomKind': ?roomKind,
+        'description': ?description,
       });
       selectedIds
         ..clear()
@@ -912,9 +949,35 @@ class _PlanEditorState extends State<PlanEditor> {
                 const SizedBox(height: 10),
                 if (!widget.draftMode)
                   OutlinedButton.icon(
-                    icon: const Icon(Icons.save_outlined),
-                    label: const Text('Simpan sebagai draf lokal'),
-                    onPressed: () => Navigator.pop(ctx, 'draft'),
+                    icon: const Icon(Icons.explore_outlined),
+                    label: Text(
+                      alignment?['orientationConfirmed'] == true
+                          ? 'Simpan sebagai draf lokal'
+                          : 'Tentukan arah & simpan draf lokal',
+                    ),
+                    onPressed: () async {
+                      if (alignment?['orientationConfirmed'] == true) {
+                        Navigator.pop(ctx, 'draft');
+                        return;
+                      }
+                      final next = await Navigator.push<Json>(
+                        ctx,
+                        MaterialPageRoute(
+                          builder: (_) => PlanAlignmentPage(
+                            center: widget.pin.center,
+                            preview: png,
+                            initial: alignment,
+                            footprint: footprint,
+                            buildingId: widget.pin.id,
+                            buildingName: widget.pin.name,
+                          ),
+                        ),
+                      );
+                      if (next != null && ctx.mounted) {
+                        alignment = next;
+                        Navigator.pop(ctx, 'draft');
+                      }
+                    },
                   ),
                 const SizedBox(height: 10),
                 FilledButton.icon(
@@ -1392,6 +1455,8 @@ class _PlanEditorState extends State<PlanEditor> {
                                   initialRoomKind:
                                       (single['roomKind'] as String?) ??
                                       'classroom',
+                                  initialDescription:
+                                      (single['description'] as String?) ?? '',
                                 );
                                 if (next != null && mounted) {
                                   _recordUndo();
@@ -1399,6 +1464,11 @@ class _PlanEditorState extends State<PlanEditor> {
                                     single['label'] = next.label;
                                     if (next.roomKind != null) {
                                       single['roomKind'] = next.roomKind;
+                                    }
+                                    if (next.description != null) {
+                                      single['description'] = next.description;
+                                    } else {
+                                      single.remove('description');
                                     }
                                   });
                                 }
@@ -2018,19 +2088,44 @@ class _PlanEditorState extends State<PlanEditor> {
         if (fp != null) ...[
           const SizedBox(height: 8),
           Text(
-            'Siluet gedung peta: ${fp.shapeLabel} (${fp.widthM.round()}m x ${fp.lengthM.round()}m) · Template otomatis menyesuaikan bentuk & sudut gedung.',
+            'Kotak acuan: ${fp.widthM.round()} m x ${fp.lengthM.round()} m · Sebelum simpan, Anda wajib menentukan arah Utara dan menepatkan posisi denah di peta.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 108,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: floorPlanTemplates.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 8),
-            itemBuilder: (context, i) {
-              final tpl = floorPlanTemplates[i];
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          children: [
+            for (final filter in const <(String?, String)>[
+              (null, 'Semua'),
+              ('house', 'Rumah & Hunian'),
+              ('campus', 'Kampus & Kantor'),
+            ])
+              ChoiceChip(
+                label: Text(filter.$2),
+                visualDensity: VisualDensity.compact,
+                selected: templateCategoryFilter == filter.$1,
+                onSelected: (_) =>
+                    setState(() => templateCategoryFilter = filter.$1),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Builder(
+          builder: (context) {
+            final filteredTemplates = templateCategoryFilter == null
+                ? floorPlanTemplates
+                : floorPlanTemplates
+                      .where((t) => t.category == templateCategoryFilter)
+                      .toList();
+            return SizedBox(
+              height: 108,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: filteredTemplates.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (context, i) {
+                  final tpl = filteredTemplates[i];
               return SizedBox(
                 width: 196,
                 child: Material(
@@ -2109,6 +2204,8 @@ class _PlanEditorState extends State<PlanEditor> {
               );
             },
           ),
+        );
+          },
         ),
       ],
     );

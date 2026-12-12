@@ -529,6 +529,7 @@ class IndoorRouter {
     required String destinationName,
   }) {
     final segs = <RouteSegment>[];
+    double? prevFloorBearing;
     for (var i = 0; i + 1 < pts.length; i++) {
       final a = pts[i];
       final b = pts[i + 1];
@@ -537,16 +538,27 @@ class IndoorRouter {
       final fBearing = floorBearingDeg(a, b);
       final wBearing = worldBearingForPoints(a, b, floor);
       final dir = cardinal(wBearing ?? fBearing);
-      final isFirst = i == 0;
+      final isFirst = segs.isEmpty;
       final isLast = i == pts.length - 2;
+      final turnPhrase = prevFloorBearing == null
+          ? null
+          : _segmentTurnPhrase(
+              shortestAngleDeltaDeg(fBearing, prevFloorBearing),
+            );
+      final distM = dist.round().clamp(1, 999);
       final String text;
       if (isLast) {
-        text = 'Menuju arah $dir ke $destinationName (${dist.round()} m)';
+        text = turnPhrase != null && turnPhrase != 'Lurus'
+            ? '$turnPhrase menuju $destinationName ($distM m)'
+            : 'Lurus menuju $destinationName ($distM m)';
       } else if (isFirst) {
-        text = 'Keluar menuju koridor ke arah $dir (${dist.round()} m)';
+        text = 'Keluar menuju koridor ($distM m)';
+      } else if (turnPhrase != null && turnPhrase != 'Lurus') {
+        text = '$turnPhrase lalu lurus di koridor ($distM m)';
       } else {
-        text = 'Susuri lorong ke arah $dir (${dist.round()} m)';
+        text = 'Lurus mengikuti koridor ($distM m)';
       }
+      prevFloorBearing = fBearing;
       segs.add(
         RouteSegment(
           floorNumber: floor.number,
@@ -561,5 +573,13 @@ class IndoorRouter {
       );
     }
     return segs;
+  }
+
+  static String _segmentTurnPhrase(double deltaDeg) {
+    final abs = deltaDeg.abs();
+    if (abs <= 25.0) return 'Lurus';
+    if (abs >= 145.0) return 'Putar balik';
+    if (deltaDeg > 0) return abs < 60.0 ? 'Serong kanan' : 'Belok kanan';
+    return abs < 60.0 ? 'Serong kiri' : 'Belok kiri';
   }
 }

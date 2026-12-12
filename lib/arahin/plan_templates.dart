@@ -13,6 +13,7 @@ class FloorPlanTemplateSpec {
     required this.icon,
     required this.roomPrefix,
     required this.defaultRoomKind,
+    this.category = 'campus',
   });
 
   final String id;
@@ -21,9 +22,39 @@ class FloorPlanTemplateSpec {
   final IconData icon;
   final String roomPrefix;
   final String defaultRoomKind;
+
+  /// `'house'` for residential/boarding templates, `'campus'` for academic/office.
+  final String category;
 }
 
 const floorPlanTemplates = <FloorPlanTemplateSpec>[
+  FloorPlanTemplateSpec(
+    id: 'house_floor1',
+    title: 'Rumah Tinggal (Lt. 1)',
+    subtitle: 'Carport, teras, ruang tamu, kamar tidur, dapur, KM, & tangga',
+    icon: Icons.home_rounded,
+    roomPrefix: 'Ruang',
+    defaultRoomKind: 'living',
+    category: 'house',
+  ),
+  FloorPlanTemplateSpec(
+    id: 'house_upper',
+    title: 'Rumah Bertingkat (Lt. 2+)',
+    subtitle: 'Tangga naik, ruang santai, 2-3 kamar tidur, kamar mandi, & balkon',
+    icon: Icons.home_work_outlined,
+    roomPrefix: 'Kamar',
+    defaultRoomKind: 'bedroom',
+    category: 'house',
+  ),
+  FloorPlanTemplateSpec(
+    id: 'boarding_house',
+    title: 'Kost / Hunian Bertingkat',
+    subtitle: 'Lorong tengah, deretan kamar kost, tangga, dapur & KM bersama',
+    icon: Icons.bed_outlined,
+    roomPrefix: 'Kamar',
+    defaultRoomKind: 'bedroom',
+    category: 'house',
+  ),
   FloorPlanTemplateSpec(
     id: 'corridor_straight',
     title: 'Koridor Lurus Kuliah',
@@ -31,6 +62,7 @@ const floorPlanTemplates = <FloorPlanTemplateSpec>[
     icon: Icons.view_column_rounded,
     roomPrefix: 'Kelas',
     defaultRoomKind: 'classroom',
+    category: 'campus',
   ),
   FloorPlanTemplateSpec(
     id: 'office_grid',
@@ -39,6 +71,7 @@ const floorPlanTemplates = <FloorPlanTemplateSpec>[
     icon: Icons.grid_view_rounded,
     roomPrefix: 'R. Dosen',
     defaultRoomKind: 'office',
+    category: 'campus',
   ),
   FloorPlanTemplateSpec(
     id: 'wing_l',
@@ -47,6 +80,7 @@ const floorPlanTemplates = <FloorPlanTemplateSpec>[
     icon: Icons.turn_right_rounded,
     roomPrefix: 'Ruang',
     defaultRoomKind: 'classroom',
+    category: 'campus',
   ),
   FloorPlanTemplateSpec(
     id: 'atrium_u',
@@ -55,6 +89,7 @@ const floorPlanTemplates = <FloorPlanTemplateSpec>[
     icon: Icons.crop_free_rounded,
     roomPrefix: 'Ruang',
     defaultRoomKind: 'classroom',
+    category: 'campus',
   ),
   FloorPlanTemplateSpec(
     id: 'lab_auditorium',
@@ -63,6 +98,7 @@ const floorPlanTemplates = <FloorPlanTemplateSpec>[
     icon: Icons.science_outlined,
     roomPrefix: 'Lab',
     defaultRoomKind: 'lab',
+    category: 'campus',
   ),
 ];
 
@@ -84,7 +120,16 @@ class GeneratedTemplatePlan {
 class PlanTemplateGenerator {
   const PlanTemplateGenerator._();
 
-  static String recommendTemplateId(BuildingFootprint footprint) {
+  static String recommendTemplateId(
+    BuildingFootprint footprint, {
+    String? category,
+    int floorNumber = 1,
+  }) {
+    if (category == 'boarding') return 'boarding_house';
+    final areaM2 = footprint.widthM * footprint.lengthM;
+    if (category == 'house' || (category == null && areaM2 <= 220.0)) {
+      return floorNumber >= 2 ? 'house_upper' : 'house_floor1';
+    }
     if (footprint.isNonRectangular) {
       return footprint.fillRatio < 0.72 ? 'atrium_u' : 'wing_l';
     }
@@ -147,7 +192,289 @@ class PlanTemplateGenerator {
     final verticalMajor = footprint.lengthM >= footprint.widthM;
     final floorBaseNum = floorNumber > 0 ? floorNumber * 100 : 100;
 
-    if (templateId == 'lab_auditorium') {
+    if (templateId == 'house_floor1') {
+      // Residential 1st floor: carport, front porch, living room, bedroom, kitchen, bathroom, stairs.
+      corridors.addAll([
+        CorridorSegment(
+          x1: footprint.widthM * 0.25,
+          y1: footprint.lengthM * 0.80,
+          x2: footprint.widthM * 0.68,
+          y2: footprint.lengthM * 0.70,
+        ),
+        CorridorSegment(
+          x1: footprint.widthM * 0.68,
+          y1: footprint.lengthM * 0.70,
+          x2: footprint.widthM * 0.62,
+          y2: footprint.lengthM * 0.48,
+        ),
+        CorridorSegment(
+          x1: footprint.widthM * 0.62,
+          y1: footprint.lengthM * 0.48,
+          x2: footprint.widthM * 0.46,
+          y2: footprint.lengthM * 0.30,
+        ),
+        CorridorSegment(
+          x1: footprint.widthM * 0.46,
+          y1: footprint.lengthM * 0.30,
+          x2: footprint.widthM * 0.25,
+          y2: footprint.lengthM * 0.18,
+        ),
+        CorridorSegment(
+          x1: footprint.widthM * 0.46,
+          y1: footprint.lengthM * 0.30,
+          x2: footprint.widthM * 0.75,
+          y2: footprint.lengthM * 0.16,
+        ),
+      ]);
+      addEl(
+        tool: 'room_rect',
+        label: 'Dapur & Makan',
+        u: 0.28,
+        v: 0.18,
+        scale: 1.15,
+        wScale: 1.7,
+        hScale: 1.35,
+      );
+      addEl(tool: 'kitchen', label: 'Dapur', u: 0.22, v: 0.15, scale: 0.9);
+      addEl(
+        tool: 'pin',
+        label: 'Dapur & Ruang Makan',
+        u: 0.28,
+        v: 0.18,
+        roomKind: 'kitchen',
+      );
+      addEl(
+        tool: 'room_rect',
+        label: 'Kamar Mandi',
+        u: 0.76,
+        v: 0.16,
+        scale: 1.0,
+        wScale: 1.4,
+        hScale: 1.1,
+      );
+      addEl(tool: 'toilet', label: 'KM', u: 0.76, v: 0.14, scale: 0.85);
+      addEl(
+        tool: 'pin',
+        label: 'Kamar Mandi',
+        u: 0.76,
+        v: 0.16,
+        roomKind: 'toilet',
+      );
+      addEl(
+        tool: 'room_rect',
+        label: 'Kamar Tidur 1',
+        u: 0.22,
+        v: 0.46,
+        scale: 1.05,
+        wScale: 1.4,
+        hScale: 1.35,
+      );
+      addEl(
+        tool: 'pin',
+        label: 'Kamar Tidur 1',
+        u: 0.22,
+        v: 0.46,
+        roomKind: 'bedroom',
+      );
+      addEl(
+        tool: 'room_rect',
+        label: 'Ruang Tamu',
+        u: 0.66,
+        v: 0.48,
+        scale: 1.2,
+        wScale: 1.8,
+        hScale: 1.5,
+      );
+      addEl(tool: 'sofa', label: 'Sofa', u: 0.62, v: 0.50, scale: 0.9);
+      addEl(
+        tool: 'pin',
+        label: 'Ruang Tamu',
+        u: 0.66,
+        v: 0.48,
+        roomKind: 'living',
+      );
+      addEl(tool: 'stairs_straight', label: 'Tangga', u: 0.84, v: 0.34, scale: 0.9);
+      addEl(
+        tool: 'pin',
+        label: 'Tangga ke Lantai 2',
+        u: 0.84,
+        v: 0.34,
+        roomKind: 'stairs',
+      );
+      addEl(tool: 'door_double', label: 'Pintu Utama', u: 0.72, v: 0.62, scale: 0.9);
+      addEl(
+        tool: 'room_rect',
+        label: 'Carport',
+        u: 0.24,
+        v: 0.80,
+        scale: 1.15,
+        wScale: 1.5,
+        hScale: 1.8,
+      );
+      addEl(
+        tool: 'pin',
+        label: 'Carport / Garasi',
+        u: 0.24,
+        v: 0.80,
+        roomKind: 'garage',
+      );
+      addEl(
+        tool: 'pin',
+        label: 'Teras Depan',
+        u: 0.70,
+        v: 0.74,
+        roomKind: 'balcony',
+      );
+    } else if (templateId == 'house_upper') {
+      // Residential upper floor (Lantai 2+): stairs, family lounge, 3 bedrooms, bathroom, balcony.
+      corridors.addAll([
+        CorridorSegment(
+          x1: footprint.widthM * 0.52,
+          y1: footprint.lengthM * 0.20,
+          x2: footprint.widthM * 0.52,
+          y2: footprint.lengthM * 0.80,
+        ),
+        CorridorSegment(
+          x1: footprint.widthM * 0.24,
+          y1: footprint.lengthM * 0.48,
+          x2: footprint.widthM * 0.82,
+          y2: footprint.lengthM * 0.48,
+        ),
+      ]);
+      addEl(
+        tool: 'room_rect',
+        label: 'Kamar Utama',
+        u: 0.26,
+        v: 0.22,
+        scale: 1.15,
+        wScale: 1.6,
+        hScale: 1.4,
+      );
+      addEl(
+        tool: 'pin',
+        label: 'Kamar Tidur Utama',
+        u: 0.26,
+        v: 0.22,
+        roomKind: 'bedroom',
+      );
+      addEl(
+        tool: 'room_rect',
+        label: 'Kamar Mandi Atas',
+        u: 0.76,
+        v: 0.18,
+        scale: 1.0,
+        wScale: 1.35,
+        hScale: 1.1,
+      );
+      addEl(tool: 'toilet', label: 'KM', u: 0.76, v: 0.18, scale: 0.85);
+      addEl(
+        tool: 'pin',
+        label: 'Kamar Mandi Atas',
+        u: 0.76,
+        v: 0.18,
+        roomKind: 'toilet',
+      );
+      addEl(
+        tool: 'room_rect',
+        label: 'Kamar Tidur 2',
+        u: 0.24,
+        v: 0.58,
+        scale: 1.1,
+        wScale: 1.5,
+        hScale: 1.35,
+      );
+      addEl(
+        tool: 'pin',
+        label: 'Kamar Tidur 2',
+        u: 0.24,
+        v: 0.58,
+        roomKind: 'bedroom',
+      );
+      addEl(
+        tool: 'room_rect',
+        label: 'Ruang Keluarga',
+        u: 0.62,
+        v: 0.54,
+        scale: 1.15,
+        wScale: 1.5,
+        hScale: 1.4,
+      );
+      addEl(tool: 'sofa', label: 'Sofa', u: 0.62, v: 0.56, scale: 0.9);
+      addEl(
+        tool: 'pin',
+        label: 'Ruang Keluarga Atas',
+        u: 0.62,
+        v: 0.54,
+        roomKind: 'living',
+      );
+      addEl(tool: 'stairs_straight', label: 'Tangga', u: 0.84, v: 0.40, scale: 0.9);
+      addEl(
+        tool: 'pin',
+        label: 'Tangga',
+        u: 0.84,
+        v: 0.40,
+        roomKind: 'stairs',
+      );
+      addEl(
+        tool: 'room_rect',
+        label: 'Balkon',
+        u: 0.50,
+        v: 0.86,
+        scale: 1.1,
+        wScale: 2.6,
+        hScale: 0.9,
+      );
+      addEl(
+        tool: 'pin',
+        label: 'Balkon Depan',
+        u: 0.50,
+        v: 0.86,
+        roomKind: 'balcony',
+      );
+    } else if (templateId == 'boarding_house') {
+      // Multi-room boarding house (kost) with central hallway, stairs, and shared pantry/bathroom.
+      corridors.add(
+        CorridorSegment(
+          x1: footprint.widthM * 0.5,
+          y1: footprint.lengthM * 0.12,
+          x2: footprint.widthM * 0.5,
+          y2: footprint.lengthM * 0.88,
+        ),
+      );
+      addEl(tool: 'stairs_straight', label: 'Tangga', u: 0.80, v: 0.14);
+      addEl(tool: 'pin', label: 'Tangga Kost', u: 0.80, v: 0.14, roomKind: 'stairs');
+      addEl(tool: 'kitchen', label: 'Dapur Bersama', u: 0.22, v: 0.14);
+      addEl(
+        tool: 'pin',
+        label: 'Dapur Bersama',
+        u: 0.22,
+        v: 0.14,
+        roomKind: 'kitchen',
+      );
+      var kNum = 1;
+      for (final v in const [0.34, 0.58, 0.82]) {
+        for (final side in const [0.22, 0.78]) {
+          final label = 'Kamar ${floorBaseNum + kNum}';
+          addEl(
+            tool: 'room_rect',
+            label: label,
+            u: side,
+            v: v,
+            scale: 1.0,
+            wScale: 1.35,
+            hScale: 1.1,
+          );
+          addEl(
+            tool: 'pin',
+            label: label,
+            u: side,
+            v: v,
+            roomKind: 'bedroom',
+          );
+          kNum++;
+        }
+      }
+    } else if (templateId == 'lab_auditorium') {
       // Large main auditorium / laboratory + prep wing + service core.
       corridors.add(
         CorridorSegment(

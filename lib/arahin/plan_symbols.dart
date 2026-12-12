@@ -95,6 +95,36 @@ const roomKinds = <RoomKindSpec>[
     color: Color(0xffBE123C),
   ),
   RoomKindSpec(
+    id: 'bedroom',
+    label: 'Kamar Tidur',
+    icon: Icons.bed_outlined,
+    color: Color(0xff2B5F4B),
+  ),
+  RoomKindSpec(
+    id: 'living',
+    label: 'Ruang Tamu',
+    icon: Icons.weekend_outlined,
+    color: Color(0xff6B4F3B),
+  ),
+  RoomKindSpec(
+    id: 'kitchen',
+    label: 'Dapur / Makan',
+    icon: Icons.kitchen_outlined,
+    color: Color(0xffB45309),
+  ),
+  RoomKindSpec(
+    id: 'garage',
+    label: 'Carport / Garasi',
+    icon: Icons.directions_car_outlined,
+    color: Color(0xff475569),
+  ),
+  RoomKindSpec(
+    id: 'balcony',
+    label: 'Balkon / Teras',
+    icon: Icons.balcony_outlined,
+    color: Color(0xff0E7490),
+  ),
+  RoomKindSpec(
     id: 'checkpoint',
     label: 'Checkpoint',
     icon: Icons.place_outlined,

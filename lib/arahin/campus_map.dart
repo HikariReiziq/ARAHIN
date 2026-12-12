@@ -25,7 +25,9 @@ class CampusMap extends StatefulWidget {
     required this.onPlace,
     this.catalog,
     this.presetPins = const [],
+    this.localBuildingIds = const {},
     this.manage,
+    this.onClaimManualBuilding,
     this.activeId = towerId,
     this.confirmed,
     this.browse,
@@ -41,7 +43,9 @@ class CampusMap extends StatefulWidget {
   final ValueChanged<String>? browse;
   final CampusCatalog? catalog;
   final List<BuildingPin> presetPins;
+  final Set<String> localBuildingIds;
   final ValueChanged<String>? manage;
+  final ValueChanged<LatLng>? onClaimManualBuilding;
   final CampusBuilding building;
   final CampusFloor floor;
   final CampusLocation location;
@@ -63,6 +67,7 @@ class _CampusMapState extends State<CampusMap> {
   final radiusGate = IndoorRadiusGate();
   bool tileFailed = false, centered = false, ready = false, interacted = false;
   double currentZoom = 18.5;
+  LatLng? viewportCenter;
 
   @override
   void initState() {
@@ -90,7 +95,9 @@ class _CampusMapState extends State<CampusMap> {
               align.at(0.5, 0.5).longitude,
             ) <=
             align.radiusM;
-    final targetZoom = inside ? 19.2 : 17.5;
+    final targetZoom = inside
+        ? (align.radiusM <= 25.0 ? 20.8 : 19.2)
+        : 17.5;
     currentZoom = targetZoom;
     controller.move(LatLng(p.latitude, p.longitude), targetZoom);
   }
@@ -147,7 +154,10 @@ class _CampusMapState extends State<CampusMap> {
   }
 
   void _onPinTapped(BuildingPin pin, bool? managed) {
-    final isManaged = managed == true || pin.id == towerId;
+    final isManaged =
+        managed == true ||
+        pin.id == towerId ||
+        widget.localBuildingIds.contains(pin.id);
     if (widget.manage != null) {
       if (isManaged) {
         widget.manage!(pin.id);
@@ -318,6 +328,17 @@ class _CampusMapState extends State<CampusMap> {
 
         final pos = loc.last;
         final bearing = widget.sensors.trueBearing(loc);
+        final isFarFromActive =
+            pos != null &&
+            loc.fresh &&
+            !showMergedIndoor &&
+            distanceToActive != null &&
+            distanceToActive > 250.0;
+        final manualTargetCenter =
+            viewportCenter ??
+            (pos != null && loc.fresh
+                ? LatLng(pos.latitude, pos.longitude)
+                : widget.building.center);
 
         return Stack(
           children: [
@@ -330,6 +351,7 @@ class _CampusMapState extends State<CampusMap> {
                     centerOnce();
                   },
                   onPositionChanged: (camera, gesture) {
+                    viewportCenter = camera.center;
                     if (gesture) interacted = true;
                     if ((camera.zoom - currentZoom).abs() >= 0.25 && mounted) {
                       setState(() => currentZoom = camera.zoom);
@@ -411,8 +433,10 @@ class _CampusMapState extends State<CampusMap> {
                             child: _BuildingPinButton(
                               pin: pin,
                               managed:
-                                  catalog?.managed?.contains(pin.id) ??
-                                  (pin.id == towerId ? true : false),
+                                  (catalog?.managed?.contains(pin.id) ??
+                                      false) ||
+                                  pin.id == towerId ||
+                                  widget.localBuildingIds.contains(pin.id),
                               isManager: isManager,
                               showLabel: currentZoom >= 17.2,
                               onPressed: () => _onPinTapped(
@@ -421,7 +445,10 @@ class _CampusMapState extends State<CampusMap> {
                               ),
                             ),
                           ),
-                      if (alignment != null && showMergedIndoor)
+                      if (alignment != null &&
+                          showMergedIndoor &&
+                          ((floor.width > 12.0 || floor.length > 16.0) ||
+                              currentZoom >= 20.0))
                         for (final p in floor.places)
                           Marker(
                             point: alignment.at(
@@ -532,8 +559,8 @@ class _CampusMapState extends State<CampusMap> {
                                       Expanded(
                                         child: Text(
                                           isManager
-                                              ? 'Cari atau ketuk pin gedung'
-                                              : 'Cari gedung atau ruang kampus',
+                                              ? 'Cari atau ketuk pin bangunan'
+                                              : 'Cari bangunan atau ruang',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
@@ -585,7 +612,7 @@ class _CampusMapState extends State<CampusMap> {
                         spacing: 6,
                         runSpacing: 6,
                         children: [
-                          if (catalog != null)
+                          if (catalog != null && catalog.offline)
                             Material(
                               color: pal.cardSurface.withValues(alpha: 0.94),
                               shape: RoundedRectangleBorder(
@@ -604,13 +631,13 @@ class _CampusMapState extends State<CampusMap> {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Icon(
-                                        Icons.refresh_rounded,
+                                        Icons.cloud_off_rounded,
                                         size: 14,
-                                        color: pal.forest,
+                                        color: pal.terracotta,
                                       ),
                                       const SizedBox(width: 5),
                                       Text(
-                                        catalog.status,
+                                        'Mode offline · denah tersimpan siap',
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w600,
@@ -622,13 +649,16 @@ class _CampusMapState extends State<CampusMap> {
                                 ),
                               ),
                             ),
-                          if (alignment != null)
+                          if (alignment != null &&
+                              (showMergedIndoor ||
+                                  distanceToActive == null ||
+                                  distanceToActive <= 500.0))
                             ArahinStatusPill(
                               label: showMergedIndoor
                                   ? 'Denah menyatu · Lt. ${floor.number} · radius ${alignment.radiusM.round()} m'
                                   : distanceToActive != null
                                   ? '${distanceToActive.round()} m · ketuk pin untuk denah'
-                                  : 'Di luar radius · ketuk pin gedung',
+                                  : 'Ketuk pin bangunan untuk denah',
                               background: showMergedIndoor
                                   ? pal.forest
                                   : pal.cardSurface.withValues(alpha: 0.94),
@@ -653,7 +683,7 @@ class _CampusMapState extends State<CampusMap> {
                             borderRadius: BorderRadius.circular(12),
                           ),
                           child: Text(
-                            'Sebagian peta kampus belum termuat. Denah tetap tersedia.',
+                            'Sebagian peta belum termuat. Denah tersimpan tetap tersedia.',
                             style: TextStyle(
                               fontSize: 12,
                               color: pal.ink,
@@ -757,6 +787,29 @@ class _CampusMapState extends State<CampusMap> {
                     ),
                     const SizedBox(height: 10),
                   ],
+                  if (isManager &&
+                      !isFarFromActive &&
+                      widget.onClaimManualBuilding != null) ...[
+                    Material(
+                      color: pal.cardSurface,
+                      elevation: 2,
+                      shadowColor: const Color(0x1E000000),
+                      shape: CircleBorder(
+                        side: BorderSide(color: pal.terracotta, width: 1.2),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: IconButton(
+                        tooltip: 'Klaim bangunan baru di peta',
+                        icon: Icon(
+                          Icons.add_location_alt_outlined,
+                          color: pal.terracotta,
+                        ),
+                        onPressed: () =>
+                            widget.onClaimManualBuilding!(manualTargetCenter),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   Material(
                     color: pal.cardSurface,
                     elevation: 2,
@@ -807,7 +860,7 @@ class _CampusMapState extends State<CampusMap> {
                       onTap: () => showDialog<void>(
                         context: context,
                         builder: (context) => AlertDialog(
-                          title: const Text('Lisensi peta kampus'),
+                          title: const Text('Lisensi peta'),
                           content: const SelectableText(
                             '© OpenStreetMap contributors · ODbL 1.0\nwww.openstreetmap.org/copyright',
                           ),
@@ -835,6 +888,28 @@ class _CampusMapState extends State<CampusMap> {
                         ),
                       ),
                     ),
+                    if (isFarFromActive)
+                      if (isManager && widget.onClaimManualBuilding != null)
+                        Align(
+                          alignment: Alignment.center,
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: pal.terracotta,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 18,
+                                vertical: 14,
+                              ),
+                            ),
+                            onPressed: () => widget.onClaimManualBuilding!(
+                              manualTargetCenter,
+                            ),
+                            icon: const Icon(Icons.add_location_alt_outlined),
+                            label: const Text('Klaim bangunan di lokasi ini'),
+                          ),
+                        )
+                      else
+                        const SizedBox.shrink()
+                    else
                     Container(
                       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
                       decoration: BoxDecoration(
@@ -1061,7 +1136,9 @@ class _BuildingPinButton extends StatelessWidget {
                 width: 38,
                 height: 38,
                 child: Icon(
-                  managed == true
+                  pin.category == 'house'
+                      ? Icons.home_rounded
+                      : managed == true
                       ? Icons.verified_rounded
                       : Icons.apartment_rounded,
                   color: Colors.white,

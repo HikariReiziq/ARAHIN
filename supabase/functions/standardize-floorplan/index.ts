@@ -119,7 +119,7 @@ function buildStandardizePrompt(footprint?: Record<string, unknown>): string {
     'stairs_straight, lift_box, door, door_double, door_sliding, window, window_wide, toilet, sink, kitchen, ' +
     'furniture, meeting_table, chair, sofa, cabinet, whiteboard, road, zebra_cross, traffic_arrow, medical, ' +
     'fire_ext, exit_sign, assembly_point, info_point, sign, text, pin. ' +
-    'Tambahkan tool="pin" dengan roomKind (classroom, lab, lift, stairs, toilet, exit, office, canteen, prayer, medical, checkpoint) untuk setiap ruangan penting. Maksimal 120 elemen.'
+    'Tambahkan tool="pin" dengan roomKind (classroom, lab, lift, stairs, toilet, exit, office, canteen, prayer, medical, bedroom, living, kitchen, garage, balcony, checkpoint) untuk setiap ruangan penting. Maksimal 120 elemen.'
   );
 }
 
@@ -130,11 +130,16 @@ function buildRecommendPrompt(payload: {
   footprint?: Record<string, unknown>;
 }): string {
   const fp = payload.footprint ?? {};
+  const tpl = payload.templateId ?? 'corridor_straight';
+  const isResidential = tpl.startsWith('house') || tpl === 'boarding_house';
+  const domainHint = isResidential
+    ? 'Gunakan tata letak rumah tinggal atau hunian (Kamar Tidur, Ruang Tamu, Ruang Keluarga, Dapur, Kamar Mandi, Teras, Garasi, Tangga, Balkon) dengan roomKind: bedroom, living, kitchen, toilet, stairs, garage, balcony, exit.'
+    : 'Gunakan tata letak gedung publik atau kampus (Kelas, Ruang Dosen, Lab, Koridor, Lift, Tangga, Toilet, Musala, Pantry) dengan roomKind: classroom, office, lab, lift, stairs, toilet, prayer, canteen, exit.';
   return (
-    `Kamu adalah arsitek denah 2D kampus ARAHIN. Buat denah Lantai ${payload.floorNumber ?? 1} untuk gedung "${payload.buildingName ?? 'Gedung Kampus'}" ` +
-    `berukuran ${fp.widthM ?? 34}m x ${fp.lengthM ?? 24}m dengan batas poligon UV ${JSON.stringify(fp.uvPolygon ?? [])} ` +
-    `dan gaya template "${payload.templateId ?? 'corridor_straight'}". ` +
-    'Semua elemen dan pin WAJIB berada di dalam poligon UV (0.06..0.94) agar pas menimpa gedung di peta OSM. ' +
+    `Kamu adalah arsitek denah 2D ARAHIN. Buat denah Lantai ${payload.floorNumber ?? 1} untuk bangunan "${payload.buildingName ?? 'Bangunan'}" ` +
+    `berukuran ${fp.widthM ?? 20}m x ${fp.lengthM ?? 16}m dengan batas poligon UV ${JSON.stringify(fp.uvPolygon ?? [])} ` +
+    `dan gaya template "${tpl}". ${domainHint} ` +
+    'Semua elemen dan pin WAJIB berada di dalam poligon UV (0.06..0.94) agar pas menimpa bangunan di peta. ' +
     'Kembalikan HANYA objek JSON valid: ' +
     '{"floorName": string, "corridors": [[[number, number], [number, number]]], ' +
     '"elements": [{"tool": string, "label": string, "x": number, "y": number, "scale": number, "wScale": number, "hScale": number, "angle": number, "roomKind": string?}]}. ' +

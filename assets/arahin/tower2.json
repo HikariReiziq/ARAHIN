@@ -93,6 +93,102 @@
           "id": "701",
           "name": "Kelas 701",
           "kind": "classroom",
+          "description": "Ruang co-working space dosen",
+          "xM": 16.15,
+          "yM": 35.3
+        }
+      ]
+    },
+    {
+      "number": 6,
+      "image": "assets/arahin/tower2-l7.png",
+      "widthM": 20,
+      "lengthM": 40,
+      "alignment": {
+        "verified": true,
+        "radiusM": 45,
+        "topLeft": [-7.2851029, 112.7955706],
+        "topRight": [-7.2853988, 112.7955635],
+        "bottomLeft": [-7.2850924, 112.7951212]
+      },
+      "corridors": [
+        [[10.0, 1.2], [10.0, 38.0]]
+      ],
+      "places": [
+        {
+          "id": "wc-p-l6",
+          "name": "Toilet perempuan",
+          "kind": "toilet",
+          "xM": 3.9,
+          "yM": 1.2
+        },
+        {
+          "id": "wc-l-l6",
+          "name": "Toilet laki-laki",
+          "kind": "toilet",
+          "xM": 3.9,
+          "yM": 4.85
+        },
+        {
+          "id": "605",
+          "name": "Kelas 605",
+          "kind": "classroom",
+          "xM": 3.9,
+          "yM": 13.65
+        },
+        {
+          "id": "604",
+          "name": "Kelas 604",
+          "kind": "classroom",
+          "xM": 3.9,
+          "yM": 26.2
+        },
+        {
+          "id": "lift-stat-l6",
+          "name": "Lift Statistika",
+          "kind": "lift",
+          "xM": 3.9,
+          "yM": 34.2
+        },
+        {
+          "id": "stair-stat-l6",
+          "name": "Tangga Statistika",
+          "kind": "stairs",
+          "xM": 3.9,
+          "yM": 38.0
+        },
+        {
+          "id": "stair-el-l6",
+          "name": "Tangga Elektro",
+          "kind": "stairs",
+          "xM": 16.15,
+          "yM": 1.7
+        },
+        {
+          "id": "lift-el-l6",
+          "name": "Lift Elektro",
+          "kind": "lift",
+          "xM": 16.15,
+          "yM": 5.2
+        },
+        {
+          "id": "603",
+          "name": "Kelas 603",
+          "kind": "classroom",
+          "xM": 16.15,
+          "yM": 12.15
+        },
+        {
+          "id": "602",
+          "name": "Kelas 602",
+          "kind": "classroom",
+          "xM": 16.15,
+          "yM": 23.95
+        },
+        {
+          "id": "601",
+          "name": "Kelas 601",
+          "kind": "classroom",
           "xM": 16.15,
           "yM": 35.3
         }

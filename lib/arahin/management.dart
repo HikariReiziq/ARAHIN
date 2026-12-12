@@ -11,6 +11,11 @@ import 'catalog.dart';
 import 'plan_drafts.dart';
 import 'plan_editor.dart';
 import 'profile_photo.dart';
+import 'superadmin_review.dart';
+import 'user_profile.dart';
+
+export 'superadmin_review.dart'
+    show ClaimReviewPage, ClaimReviewDetailPage, buildingCategoryLabel;
 
 const confirmationRedirect = 'id.arahin.campus://auth/confirm';
 
@@ -29,6 +34,7 @@ class ManagementPage extends StatefulWidget {
     required this.buildingId,
     required this.building,
     this.loginOnly = false,
+    this.profileOnly = false,
     this.pin,
     this.onOpenFloor,
     this.initialDraft,
@@ -38,6 +44,10 @@ class ManagementPage extends StatefulWidget {
   final String buildingId;
   final CampusBuilding building;
   final bool loginOnly;
+
+  /// When true (opened from Settings / Profile), displays pure Account &
+  /// Identity Verification CRUD without the legacy coupled building claim card.
+  final bool profileOnly;
   final BuildingPin? pin;
   final ValueChanged<OpenedFloor>? onOpenFloor;
   final PlanDraftBundle? initialDraft;
@@ -50,6 +60,23 @@ class _ManagementPageState extends State<ManagementPage> {
   final email = TextEditingController(),
       password = TextEditingController(),
       code = TextEditingController();
+
+  // Extended verification profile controllers
+  final fullName = TextEditingController();
+  final homeAddress = TextEditingController();
+  final phoneNumber = TextEditingController();
+  final ktpNumber = TextEditingController();
+  final socialMedia = TextEditingController();
+  final birthPlace = TextEditingController();
+  DateTime? birthDate;
+  bool showKtpDigits = false;
+  bool profileLoading = false;
+  bool profileLoaded = false;
+
+  /// Kept only in RAM during signup verification so "Saya sudah klik tautan"
+  /// can sign in smoothly in one tap; cleared immediately on dispose/exit.
+  String? _pendingVerifyPassword;
+
   late final StreamSubscription<AuthState> auth;
   SupabaseClient get client => widget.client;
   bool register = false, verify = false, busy = false;
@@ -76,7 +103,7 @@ class _ManagementPageState extends State<ManagementPage> {
     super.initState();
     userId = signedInUser(client)?.id;
     refresh();
-    if (pendingDraft == null) {
+    if (!widget.profileOnly && pendingDraft == null) {
       unawaited(_restoreSavedLocalDraft());
     }
     auth = client.auth.onAuthStateChange.listen(
@@ -98,6 +125,7 @@ class _ManagementPageState extends State<ManagementPage> {
     final id = signedInUser(client)?.id;
     final route = ModalRoute.of(context);
     if (widget.loginOnly && id != null && route?.isCurrent == true) {
+      _pendingVerifyPassword = null;
       Navigator.pop(context);
       return;
     }
@@ -109,8 +137,10 @@ class _ManagementPageState extends State<ManagementPage> {
       userId = id;
       message = null;
       reveal = verify = register = false;
+      _pendingVerifyPassword = null;
       password.clear();
       code.clear();
+      profileLoaded = false;
       refresh();
     });
   }
@@ -118,22 +148,187 @@ class _ManagementPageState extends State<ManagementPage> {
   void refresh() {
     final id = userId;
     if (id == null || widget.loginOnly) return;
-    claim = client
-        .from('building_claims')
-        .select('status')
-        .eq('building_id', widget.buildingId)
-        .eq('applicant_id', id)
-        .maybeSingle()
-        .then((r) => r?['status'] as String?);
+    if (!widget.profileOnly) {
+      claim = client
+          .from('building_claims')
+          .select('status')
+          .eq('building_id', widget.buildingId)
+          .eq('applicant_id', id)
+          .maybeSingle()
+          .then((r) => r?['status'] as String?);
+    }
     admin = client.rpc<bool>('arahin_is_superadmin');
+    unawaited(_loadVerificationProfile(id));
+  }
+
+  Future<void> _loadVerificationProfile(String id) async {
+    if (profileLoading) return;
+    setState(() => profileLoading = true);
+    try {
+      final prof = await UserProfileRepository.load(client, id);
+      if (!mounted || userId != id) return;
+      fullName.text = prof.fullName;
+      homeAddress.text = prof.homeAddress;
+      phoneNumber.text = prof.phoneNumber;
+      ktpNumber.text = prof.ktpNumber;
+      socialMedia.text = prof.socialMedia;
+      birthPlace.text = prof.birthPlace;
+      birthDate = prof.birthDate;
+      profileLoaded = true;
+    } finally {
+      if (mounted) setState(() => profileLoading = false);
+    }
+  }
+
+  UserVerificationProfile _buildProfileFromFields() => UserVerificationProfile(
+    fullName: fullName.text.trim(),
+    homeAddress: homeAddress.text.trim(),
+    phoneNumber: phoneNumber.text.trim(),
+    ktpNumber: ktpNumber.text.replaceAll(RegExp(r'\s+'), ''),
+    socialMedia: socialMedia.text.trim(),
+    birthPlace: birthPlace.text.trim(),
+    birthDate: birthDate,
+  );
+
+  Future<void> _saveProfile() async {
+    final id = userId;
+    if (id == null) return;
+    final prof = _buildProfileFromFields();
+    if (prof.ktpNumber.isNotEmpty && !prof.hasValidKtp) {
+      setState(() => message = 'Nomor KTP (NIK) harus terdiri dari 16 angka.');
+      return;
+    }
+    if (prof.phoneNumber.isNotEmpty && !prof.hasValidPhone) {
+      setState(() => message = 'Nomor HP belum valid (isi 9 sampai 18 angka).');
+      return;
+    }
+    final synced = await UserProfileRepository.save(client, id, prof);
+    if (mounted) {
+      setState(() {
+        message = synced
+            ? 'Profil verifikasi berhasil disimpan.'
+            : 'Profil verifikasi disimpan di perangkat (akan tersinkron saat server siap).';
+      });
+    }
+  }
+
+  Future<void> _clearProfileData() async {
+    final id = userId;
+    if (id == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Hapus data profil verifikasi?'),
+        content: const Text(
+          'Isian alamat rumah, nomor HP, KTP, media sosial, dan tanggal lahir akan dikosongkan.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus data'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await UserProfileRepository.clear(client, id);
+    if (!mounted) return;
+    setState(() {
+      fullName.clear();
+      homeAddress.clear();
+      phoneNumber.clear();
+      ktpNumber.clear();
+      socialMedia.clear();
+      birthPlace.clear();
+      birthDate = null;
+      message = 'Data profil verifikasi telah dihapus.';
+    });
+  }
+
+  Future<void> _deleteAccount() async {
+    final confirmCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Hapus akun permanen?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Tindakan ini menghapus profil verifikasi, pengajuan klaim, dan akun Anda secara permanen. Ketik HAPUS untuk melanjutkan.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: confirmCtrl,
+              textCapitalization: TextCapitalization.characters,
+              decoration: const InputDecoration(hintText: 'Ketik HAPUS'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(
+              ctx,
+              confirmCtrl.text.trim().toUpperCase() == 'HAPUS',
+            ),
+            child: const Text('Hapus akun'),
+          ),
+        ],
+      ),
+    );
+    confirmCtrl.dispose();
+    if (ok != true || !mounted) return;
+    final id = userId;
+    await run(() async {
+      await client.rpc<void>('arahin_delete_my_account');
+      if (id != null) {
+        await UserProfileRepository.clear(null, id);
+        ProfileAvatarCache.instance.clearUser(id);
+      }
+      await client.auth.signOut(scope: SignOutScope.local);
+      if (mounted) {
+        setState(() => message = 'Akun Anda telah dihapus.');
+      }
+    });
+  }
+
+  Future<void> _pickBirthDate() async {
+    final now = DateTime.now();
+    final initial = birthDate ?? DateTime(now.year - 22, 1, 1);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(1925),
+      lastDate: DateTime(now.year - 10, now.month, now.day),
+      helpText: 'Pilih tanggal lahir',
+    );
+    if (picked != null && mounted) {
+      setState(() => birthDate = picked);
+    }
   }
 
   @override
   void dispose() {
     auth.cancel();
+    _pendingVerifyPassword = null;
     email.dispose();
     password.dispose();
     code.dispose();
+    fullName.dispose();
+    homeAddress.dispose();
+    phoneNumber.dispose();
+    ktpNumber.dispose();
+    socialMedia.dispose();
+    birthPlace.dispose();
     super.dispose();
   }
 
@@ -150,7 +345,7 @@ class _ManagementPageState extends State<ManagementPage> {
         setState(() {
           if (e.code == 'email_not_confirmed') verify = true;
           message = e.code == 'email_not_confirmed'
-              ? 'Email belum dikonfirmasi. Buka email terbaru atau kirim ulang tautannya.'
+              ? 'Email belum dikonfirmasi. Buka tautan konfirmasi di Gmail Anda lalu tekan tombol masuk kembali.'
               : e.code == 'invalid_credentials'
               ? 'Email atau kata sandi tidak cocok. Periksa isian atau gunakan tautan masuk.'
               : e.message;
@@ -162,8 +357,8 @@ class _ManagementPageState extends State<ManagementPage> {
           message = e.code == '23505'
               ? 'Pengajuan sudah tercatat.'
               : e.code == 'PGRST202'
-              ? 'Fungsi klaim dengan denah awal belum terpasang di Supabase. Jalankan migrasi 0004 dahulu.'
-              : 'Pengajuan gagal. Periksa koneksi dan hak akses.';
+              ? 'Layanan sedang dalam pembaruan server. Data Anda tetap aman di perangkat.'
+              : 'Permintaan belum dapat diproses. Periksa koneksi dan coba lagi.';
           refresh();
         });
       }
@@ -174,23 +369,35 @@ class _ManagementPageState extends State<ManagementPage> {
     }
   }
 
+  Future<void> _checkLinkConfirmed() async {
+    final address = email.text.trim();
+    final pwd = _pendingVerifyPassword;
+    if (pwd != null && pwd.isNotEmpty) {
+      await client.auth.signInWithPassword(email: address, password: pwd);
+      return;
+    }
+    setState(() {
+      verify = false;
+      register = false;
+      message = 'Masukkan kata sandi Anda untuk masuk setelah klik tautan.';
+    });
+  }
+
   Future<void> authenticate() async {
     final address = email.text.trim();
     if (verify) {
-      await client.auth.verifyOTP(
-        email: address,
-        token: code.text.trim(),
-        type: OtpType.email,
-      );
+      await _checkLinkConfirmed();
     } else if (register) {
+      final enteredPwd = password.text;
       final result = await client.auth.signUp(
         email: address,
-        password: password.text,
+        password: enteredPwd,
         emailRedirectTo: confirmationRedirect,
       );
       if (mounted && result.session == null) {
         setState(() {
           verify = true;
+          _pendingVerifyPassword = enteredPwd;
           password.clear();
         });
       }
@@ -248,7 +455,6 @@ class _ManagementPageState extends State<ManagementPage> {
       );
       return;
     }
-    // Ensure building exists in public.buildings when claiming newly discovered/preset buildings.
     try {
       await client.rpc<void>(
         'arahin_register_building_for_claim',
@@ -259,9 +465,7 @@ class _ManagementPageState extends State<ManagementPage> {
           'target_lon': activePin.center.longitude,
         },
       );
-    } catch (_) {
-      // Safe fallback when building already exists or migration 0005 is not yet applied.
-    }
+    } catch (_) {}
     await client.rpc<void>(
       'arahin_submit_claim_with_plan',
       params: {
@@ -276,7 +480,7 @@ class _ManagementPageState extends State<ManagementPage> {
       setState(() {
         pendingDraft = null;
         message =
-            'Klaim gedung dan denah awal terkirim. Menunggu tinjauan superadmin.';
+            'Klaim gedung dan denah awal terkirim. Menunggu tinjauan admin.';
         refresh();
       });
     }
@@ -285,11 +489,18 @@ class _ManagementPageState extends State<ManagementPage> {
   @override
   Widget build(BuildContext context) {
     final p = ArahinPalette.of(context);
+    final previewProfile = _buildProfileFromFields();
+    final age = previewProfile.ageYears();
+
     return Scaffold(
       backgroundColor: p.warmPaper,
       appBar: AppBar(
         title: Text(
-          widget.loginOnly ? 'Masuk sebagai pengelola' : 'Akun dan klaim gedung',
+          widget.loginOnly
+              ? 'Masuk sebagai pengelola'
+              : widget.profileOnly
+              ? 'Profil akun & verifikasi'
+              : 'Profil akun & gedung',
         ),
       ),
       body: ListView(
@@ -298,18 +509,18 @@ class _ManagementPageState extends State<ManagementPage> {
           if (userId == null) ...[
             CampusBanner(
               scene: register ? CampusScene.register : CampusScene.login,
-              height: 152,
+              height: verify ? 104 : 152,
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 14),
             Text(
               verify
-                  ? 'Periksa kotak masuk'
+                  ? 'Konfirmasi lewat tautan email'
                   : register
                   ? 'Buat akun pengelola'
                   : 'Selamat datang kembali',
               style: Theme.of(context).textTheme.headlineMedium,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             TextField(
               controller: email,
               enabled: !verify && !busy,
@@ -318,16 +529,103 @@ class _ManagementPageState extends State<ManagementPage> {
             ),
             const SizedBox(height: 12),
             if (verify) ...[
-              const Text(
-                'Buka tautan konfirmasi dari email terbaru di HP ini untuk kembali ke ARAHIN. Jika email berisi kode, masukkan di bawah.',
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: p.cardSurface,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: p.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        ArahinIconBadge(
+                          icon: Icons.mark_email_read_outlined,
+                          background: p.forestSoft,
+                          foreground: p.forest,
+                          size: 38,
+                          iconSize: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Ikuti 3 langkah singkat',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      '1. Buka kotak masuk Gmail Anda (periksa juga folder Spam).\n'
+                      '2. Ketuk tautan konfirmasi pada email dari ARAHIN.\n'
+                      '3. Kembali ke aplikasi ini lalu ketuk tombol di bawah.',
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: code,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Kode verifikasi'),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: busy ? null : () => run(_checkLinkConfirmed),
+                icon: const Icon(Icons.check_circle_outline_rounded),
+                label: const Text('Saya sudah klik tautan · Masuk'),
               ),
-            ] else
+              const SizedBox(height: 6),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => run(() async {
+                        await client.auth.resend(
+                          type: OtpType.signup,
+                          email: email.text.trim(),
+                          emailRedirectTo: confirmationRedirect,
+                        );
+                        if (mounted) {
+                          setState(
+                            () => message =
+                                'Email konfirmasi baru sudah dikirim. Cek kotak masuk Gmail Anda.',
+                          );
+                        }
+                      }),
+                child: const Text('Kirim ulang email konfirmasi'),
+              ),
+              const SizedBox(height: 4),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: Text(
+                  'Email Anda berisi kode angka? Masukkan di sini',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: p.forest,
+                  ),
+                ),
+                children: [
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: code,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Kode verifikasi (opsional)',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: busy
+                        ? null
+                        : () => run(() async {
+                            await client.auth.verifyOTP(
+                              email: email.text.trim(),
+                              token: code.text.trim(),
+                              type: OtpType.email,
+                            );
+                          }),
+                    child: const Text('Verifikasi kode'),
+                  ),
+                ],
+              ),
+            ] else ...[
               TextField(
                 controller: password,
                 obscureText: !reveal,
@@ -348,61 +646,37 @@ class _ManagementPageState extends State<ManagementPage> {
                   ),
                 ),
               ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: busy ? null : () => run(authenticate),
-              child: Text(
-                verify
-                    ? 'Verifikasi kode'
-                    : register
-                    ? 'Daftar'
-                    : 'Masuk',
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: busy ? null : () => run(authenticate),
+                child: Text(register ? 'Daftar' : 'Masuk'),
               ),
-            ),
-            if (!verify && !register)
-              TextButton(
-                onPressed: busy
-                    ? null
-                    : () => run(() async {
-                        if (email.text.trim().isEmpty) {
-                          setState(
-                            () => message = 'Isi alamat email akun dahulu.',
+              if (!register)
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => run(() async {
+                          if (email.text.trim().isEmpty) {
+                            setState(
+                              () => message = 'Isi alamat email akun dahulu.',
+                            );
+                            return;
+                          }
+                          await client.auth.signInWithOtp(
+                            email: email.text.trim(),
+                            shouldCreateUser: false,
+                            emailRedirectTo: confirmationRedirect,
                           );
-                          return;
-                        }
-                        await client.auth.signInWithOtp(
-                          email: email.text.trim(),
-                          shouldCreateUser: false,
-                          emailRedirectTo: confirmationRedirect,
-                        );
-                        if (mounted) {
-                          setState(
-                            () => message =
-                                'Periksa email untuk tautan masuk ke ARAHIN.',
-                          );
-                        }
-                      }),
-                child: const Text('Kirim tautan masuk ke email'),
-              ),
-            if (verify)
-              TextButton(
-                onPressed: busy
-                    ? null
-                    : () => run(() async {
-                        await client.auth.resend(
-                          type: OtpType.signup,
-                          email: email.text.trim(),
-                          emailRedirectTo: confirmationRedirect,
-                        );
-                        if (mounted) {
-                          setState(
-                            () => message =
-                                'Email konfirmasi baru sudah dikirim.',
-                          );
-                        }
-                      }),
-                child: const Text('Kirim ulang email konfirmasi'),
-              ),
+                          if (mounted) {
+                            setState(
+                              () => message =
+                                  'Periksa email untuk tautan masuk ke ARAHIN.',
+                            );
+                          }
+                        }),
+                  child: const Text('Kirim tautan masuk ke email'),
+                ),
+            ],
             TextButton(
               onPressed: busy
                   ? null
@@ -410,6 +684,7 @@ class _ManagementPageState extends State<ManagementPage> {
                       reveal = false;
                       register = verify ? false : !register;
                       verify = false;
+                      _pendingVerifyPassword = null;
                       message = null;
                     }),
               child: Text(
@@ -429,12 +704,188 @@ class _ManagementPageState extends State<ManagementPage> {
                   userId: userId!,
                 ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: Text(
-                    client.auth.currentUser?.email ?? '',
-                    style: Theme.of(context).textTheme.titleMedium,
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          client.auth.currentUser?.email ?? '',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      ArahinStatusPill(
+                        label: previewProfile.isCompleteForClaim
+                            ? 'Siap klaim'
+                            : 'Belum lengkap',
+                        background: previewProfile.isCompleteForClaim
+                            ? p.forestSoft
+                            : p.terracottaSoft,
+                        foreground: previewProfile.isCompleteForClaim
+                            ? p.forest
+                            : p.terracotta,
+                      ),
+                    ],
                   ),
                 ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            ArahinSectionCard(
+              title: 'Data verifikasi pemilik bangunan',
+              padding: const EdgeInsets.all(14),
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: p.warmPaper,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: Text(
+                    'Data identitas ini bersifat privat dan hanya digunakan oleh admin ARAHIN saat memverifikasi pengajuan klaim bangunan Anda.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (profileLoading) const LinearProgressIndicator(),
+                TextField(
+                  controller: fullName,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    labelText: 'Nama lengkap (sesuai KTP)',
+                    prefixIcon: Icon(Icons.person_outline_rounded),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: homeAddress,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Alamat rumah lengkap',
+                    prefixIcon: Icon(Icons.home_outlined),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: phoneNumber,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Nomor HP / WhatsApp',
+                    hintText: '08xxxxxxxxxx',
+                    prefixIcon: Icon(Icons.phone_outlined),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: ktpNumber,
+                  keyboardType: TextInputType.number,
+                  obscureText: !showKtpDigits,
+                  maxLength: 16,
+                  decoration: InputDecoration(
+                    labelText: 'Nomor KTP (NIK 16 digit)',
+                    helperText:
+                        !showKtpDigits && ktpNumber.text.trim().length == 16
+                        ? 'Tersimpan: ${previewProfile.maskedKtp}'
+                        : 'Wajib 16 angka untuk verifikasi klaim bangunan',
+                    prefixIcon: const Icon(Icons.badge_outlined),
+                    suffixIcon: IconButton(
+                      tooltip: showKtpDigits
+                          ? 'Samarkan nomor KTP'
+                          : 'Lihat nomor KTP',
+                      icon: Icon(
+                        showKtpDigits
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                      ),
+                      onPressed: () =>
+                          setState(() => showKtpDigits = !showKtpDigits),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: socialMedia,
+                  decoration: const InputDecoration(
+                    labelText: 'Media sosial',
+                    hintText: '@instagram atau tautan LinkedIn',
+                    prefixIcon: Icon(Icons.alternate_email_rounded),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: birthPlace,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    labelText: 'Tempat lahir',
+                    prefixIcon: Icon(Icons.location_city_outlined),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: InkWell(
+                        onTap: busy ? null : _pickBirthDate,
+                        borderRadius: BorderRadius.circular(16),
+                        child: InputDecorator(
+                          decoration: const InputDecoration(
+                            labelText: 'Tanggal lahir',
+                            prefixIcon: Icon(Icons.cake_outlined),
+                          ),
+                          child: Text(
+                            previewProfile.formattedBirthDate ?? 'Pilih tanggal',
+                            style: TextStyle(
+                              color: birthDate == null ? p.mutedInk : p.ink,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: InputDecorator(
+                        decoration: const InputDecoration(
+                          labelText: 'Umur',
+                        ),
+                        child: Text(
+                          age == null ? '-' : '$age tahun',
+                          style: TextStyle(
+                            color: p.forest,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: busy ? null : () => run(_saveProfile),
+                        icon: const Icon(Icons.save_outlined),
+                        label: const Text('Simpan profil'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.outlined(
+                      tooltip: 'Hapus data profil',
+                      onPressed: busy ? null : _clearProfileData,
+                      icon: const Icon(Icons.delete_outline_rounded),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            ArahinSectionCard(
+              title: 'Keamanan akun',
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              children: [
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
                   title: const Text('Ganti kata sandi'),
@@ -492,20 +943,6 @@ class _ManagementPageState extends State<ManagementPage> {
             FutureBuilder<bool>(
               future: admin,
               builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return ArahinSectionCard(
-                    children: [
-                      ListTile(
-                        title: const Text('Status peran belum tersedia'),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.refresh),
-                          tooltip: 'Periksa peran kembali',
-                          onPressed: () => setState(refresh),
-                        ),
-                      ),
-                    ],
-                  );
-                }
                 if (snapshot.data != true) return const SizedBox.shrink();
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 14),
@@ -520,7 +957,7 @@ class _ManagementPageState extends State<ManagementPage> {
                         ),
                         title: const Text('Tinjau klaim gedung'),
                         subtitle: const Text(
-                          'Periksa pengajuan klaim dan pratinjau denah awal',
+                          'Periksa profil pemohon, bukti kepemilikan, dan denah awal',
                         ),
                         trailing: const Icon(Icons.chevron_right_rounded),
                         onTap: () async {
@@ -538,204 +975,233 @@ class _ManagementPageState extends State<ManagementPage> {
                 );
               },
             ),
-            FutureBuilder<String?>(
-              future: claim,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const LinearProgressIndicator();
-                }
-                if (snapshot.hasError) {
-                  return TextButton(
-                    onPressed: () => setState(refresh),
-                    child: const Text('Status klaim gagal dimuat · coba lagi'),
-                  );
-                }
-                final buildingName = activePin.name;
-                final status = snapshot.data;
-                return ArahinSectionCard(
-                  title: 'Klaim gedung terpilih',
-                  padding: const EdgeInsets.all(14),
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            ArahinIconBadge(
-                              icon: Icons.apartment_rounded,
-                              background: status == 'approved'
-                                  ? p.forestSoft
-                                  : p.terracottaSoft,
-                              foreground: status == 'approved'
-                                  ? p.forest
-                                  : p.terracotta,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
+            if (!widget.profileOnly)
+              FutureBuilder<String?>(
+                future: claim,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const LinearProgressIndicator();
+                  }
+                  if (snapshot.hasError) {
+                    return TextButton(
+                      onPressed: () => setState(refresh),
+                      child: const Text(
+                        'Status klaim gagal dimuat · coba lagi',
+                      ),
+                    );
+                  }
+                  final buildingName = activePin.name;
+                  final status = snapshot.data;
+                  return ArahinSectionCard(
+                    title: 'Klaim gedung terpilih',
+                    padding: const EdgeInsets.all(14),
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              ArahinIconBadge(
+                                icon: Icons.apartment_rounded,
+                                background: status == 'approved'
+                                    ? p.forestSoft
+                                    : p.terracottaSoft,
+                                foreground: status == 'approved'
+                                    ? p.forest
+                                    : p.terracotta,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      buildingName,
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.titleMedium,
+                                    ),
+                                    Text(
+                                      switch (status) {
+                                        'approved' => 'Klaim disetujui',
+                                        'pending' =>
+                                          'Menunggu verifikasi admin',
+                                        'rejected' => 'Pengajuan ditolak',
+                                        _ => 'Anda belum mengajukan klaim',
+                                      },
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                onPressed: busy
+                                    ? null
+                                    : () => setState(refresh),
+                                tooltip: 'Perbarui status',
+                                icon: const Icon(Icons.refresh_rounded),
+                              ),
+                            ],
+                          ),
+                          if (status == null) ...[
+                            const SizedBox(height: 12),
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: p.warmPaper,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: p.border),
+                              ),
                               child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   Text(
-                                    buildingName,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleMedium,
+                                    'Wajib minimal 1 lantai denah indoor saat mengajukan klaim gedung.',
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(fontWeight: FontWeight.w600),
                                   ),
-                                  Text(
-                                    switch (status) {
-                                      'approved' => 'Klaim disetujui',
-                                      'pending' =>
-                                        'Menunggu verifikasi pengurus',
-                                      'rejected' => 'Pengajuan ditolak',
-                                      _ => 'Anda belum mengajukan klaim',
-                                    },
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.bodySmall,
+                                  const SizedBox(height: 10),
+                                  if (pendingDraft != null) ...[
+                                    Row(
+                                      children: [
+                                        ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                          child: Image.memory(
+                                            base64Decode(
+                                              pendingDraft!.document['preview']
+                                                  as String,
+                                            ),
+                                            width: 72,
+                                            height: 54,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, _, _) =>
+                                                Container(
+                                                  width: 72,
+                                                  height: 54,
+                                                  color: p.forestSoft,
+                                                  alignment: Alignment.center,
+                                                  child: Icon(
+                                                    Icons.layers_outlined,
+                                                    color: p.forest,
+                                                  ),
+                                                ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                pendingDraft!.name,
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .titleSmall
+                                                    ?.copyWith(
+                                                      color: p.ink,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
+                                              ),
+                                              Text(
+                                                'Lantai ${pendingDraft!.floorNumber} · Siap dilampirkan',
+                                                style: Theme.of(
+                                                  context,
+                                                ).textTheme.bodySmall,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 10),
+                                  ],
+                                  OutlinedButton.icon(
+                                    onPressed: busy
+                                        ? null
+                                        : prepareInitialFloor,
+                                    icon: const Icon(
+                                      Icons.architecture_rounded,
+                                    ),
+                                    label: Text(
+                                      pendingDraft == null
+                                          ? 'Buat atau unggah denah awal'
+                                          : 'Ubah denah awal',
+                                    ),
                                   ),
                                 ],
                               ),
                             ),
-                            IconButton(
-                              onPressed: busy
+                            const SizedBox(height: 10),
+                            FilledButton(
+                              onPressed: busy || pendingDraft == null
                                   ? null
-                                  : () => setState(refresh),
-                              tooltip: 'Perbarui status',
-                              icon: const Icon(Icons.refresh_rounded),
+                                  : () => run(submitClaimWithPlan),
+                              child: const Text('Ajukan klaim'),
                             ),
                           ],
+                          if (status == 'approved') ...[
+                            const SizedBox(height: 12),
+                            FilledButton.icon(
+                              icon: const Icon(Icons.architecture_rounded),
+                              label: const Text('Kelola denah dan lantai'),
+                              onPressed: () async {
+                                final chosen = await Navigator.push<OpenedFloor>(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => BuildingPlans(
+                                      client: client,
+                                      pin: activePin,
+                                      bundled: widget.buildingId == towerId
+                                          ? widget.building
+                                          : null,
+                                      owner: true,
+                                    ),
+                                  ),
+                                );
+                                if (chosen != null && context.mounted) {
+                                  widget.onOpenFloor?.call(chosen);
+                                  Navigator.pop(context);
+                                }
+                              },
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  );
+                },
+              ),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                TextButton.icon(
+                  onPressed: busy ? null : _deleteAccount,
+                  icon: Icon(
+                    Icons.person_remove_outlined,
+                    color: p.terracotta,
+                    size: 18,
+                  ),
+                  label: Text(
+                    'Hapus akun',
+                    style: TextStyle(color: p.terracotta),
+                  ),
+                ),
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => run(
+                          () => client.auth.signOut(scope: SignOutScope.local),
                         ),
-                        if (status == null) ...[
-                          const SizedBox(height: 12),
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: p.warmPaper,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: p.border),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Text(
-                                  'Wajib minimal 1 lantai denah indoor saat mengajukan klaim gedung.',
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(fontWeight: FontWeight.w600),
-                                ),
-                                const SizedBox(height: 10),
-                                if (pendingDraft != null) ...[
-                                  Row(
-                                    children: [
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(10),
-                                        child: Image.memory(
-                                          base64Decode(
-                                            pendingDraft!.document['preview']
-                                                as String,
-                                          ),
-                                          width: 72,
-                                          height: 54,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, _, _) => Container(
-                                            width: 72,
-                                            height: 54,
-                                            color: p.forestSoft,
-                                            alignment: Alignment.center,
-                                            child: Icon(
-                                              Icons.layers_outlined,
-                                              color: p.forest,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              pendingDraft!.name,
-                                              style: Theme.of(
-                                                context,
-                                              ).textTheme.titleSmall?.copyWith(
-                                                color: p.ink,
-                                                fontWeight: FontWeight.w700,
-                                              ),
-                                            ),
-                                            Text(
-                                              'Lantai ${pendingDraft!.floorNumber} · Siap dilampirkan',
-                                              style: Theme.of(
-                                                context,
-                                              ).textTheme.bodySmall,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 10),
-                                ],
-                                OutlinedButton.icon(
-                                  onPressed: busy ? null : prepareInitialFloor,
-                                  icon: const Icon(Icons.architecture_rounded),
-                                  label: Text(
-                                    pendingDraft == null
-                                        ? 'Buat atau unggah denah awal'
-                                        : 'Ubah denah awal',
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          FilledButton(
-                            onPressed: busy || pendingDraft == null
-                                ? null
-                                : () => run(submitClaimWithPlan),
-                            child: const Text('Ajukan klaim'),
-                          ),
-                        ],
-                        if (status == 'approved') ...[
-                          const SizedBox(height: 12),
-                          FilledButton.icon(
-                            icon: const Icon(Icons.architecture_rounded),
-                            label: const Text('Kelola denah dan lantai'),
-                            onPressed: () async {
-                              final chosen = await Navigator.push<OpenedFloor>(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => BuildingPlans(
-                                    client: client,
-                                    pin: activePin,
-                                    bundled: widget.buildingId == towerId
-                                        ? widget.building
-                                        : null,
-                                    owner: true,
-                                  ),
-                                ),
-                              );
-                              if (chosen != null && context.mounted) {
-                                widget.onOpenFloor?.call(chosen);
-                                Navigator.pop(context);
-                              }
-                            },
-                          ),
-                        ],
-                      ],
-                    ),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(height: 12),
-            TextButton(
-              onPressed: busy
-                  ? null
-                  : () => run(
-                      () => client.auth.signOut(scope: SignOutScope.local),
-                    ),
-              child: const Text('Keluar'),
+                  child: const Text('Keluar'),
+                ),
+              ],
             ),
           ],
           if (busy) const LinearProgressIndicator(),
@@ -744,244 +1210,6 @@ class _ManagementPageState extends State<ManagementPage> {
             Text(message!, semanticsLabel: message),
           ],
         ],
-      ),
-    );
-  }
-}
-
-class ClaimReviewPage extends StatefulWidget {
-  const ClaimReviewPage({super.key, required this.client});
-  final SupabaseClient client;
-  @override
-  State<ClaimReviewPage> createState() => _ClaimReviewPageState();
-}
-
-class _ClaimReviewPageState extends State<ClaimReviewPage> {
-  late Future<List<dynamic>> list = load();
-  bool busy = false;
-
-  Future<List<dynamic>> load() =>
-      widget.client.rpc<List<dynamic>>('arahin_pending_claims');
-
-  Future<void> previewDraft(Map claim) async {
-    if (busy) return;
-    setState(() => busy = true);
-    try {
-      final rows = await widget.client.rpc<List<dynamic>>(
-        'arahin_claim_draft',
-        params: {
-          'target_building': claim['building_id'],
-          'applicant': claim['applicant_id'],
-        },
-      );
-      if (!mounted) return;
-      if (rows.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Pengajuan ini tidak melampirkan draf denah awal.'),
-          ),
-        );
-        return;
-      }
-      final draft = rows.first as Map;
-      final doc = draft['document'] as Map?;
-      final previewB64 = doc?['preview'] as String?;
-      final align = doc?['alignment'] as Map?;
-      final radius = (align?['radiusM'] as num?)?.round();
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(
-            '${draft['name'] ?? 'Denah awal'} · Lantai ${draft['floor_number']}',
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (previewB64 != null)
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Image.memory(base64Decode(previewB64)),
-                  ),
-                const SizedBox(height: 10),
-                Text(
-                  'Radius peta indoor: ${radius ?? 25} m · ${(doc?['elements'] as List?)?.length ?? 0} elemen',
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Tutup'),
-            ),
-          ],
-        ),
-      );
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Pratinjau denah awal gagal dimuat.')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  Future<void> decide(Map claim, bool approve) async {
-    if (busy) return;
-    final verb = approve ? 'Setujui' : 'Tolak';
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('$verb klaim ${claim['building_name']}?'),
-        content: Text('${claim['applicant_email']}'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Kembali'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(verb),
-          ),
-        ],
-      ),
-    );
-    if (!mounted || yes != true) return;
-    setState(() => busy = true);
-    try {
-      await widget.client.rpc(
-        'arahin_review_claim',
-        params: {
-          'target_building': claim['building_id'],
-          'applicant': claim['applicant_id'],
-          'decision': approve ? 'approved' : 'rejected',
-        },
-      );
-    } on PostgrestException catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              e.code == '23505'
-                  ? 'Gedung ini sudah memiliki pengelola disetujui.'
-                  : 'Keputusan gagal disimpan. Periksa status terbaru.',
-            ),
-          ),
-        );
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Keputusan gagal disimpan. Periksa status terbaru.'),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          busy = false;
-          list = load();
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = ArahinPalette.of(context);
-    return Scaffold(
-      backgroundColor: p.warmPaper,
-      appBar: AppBar(
-        title: const Text('Tinjau klaim gedung'),
-        actions: [
-          IconButton(
-            onPressed: busy ? null : () => setState(() => list = load()),
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Perbarui',
-          ),
-        ],
-      ),
-      body: FutureBuilder<List<dynamic>>(
-        future: list,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return const Center(
-              child: Text(
-                'Daftar klaim gagal dimuat. Periksa akses dan koneksi.',
-              ),
-            );
-          }
-          final rows = snapshot.data ?? [];
-          if (rows.isEmpty) {
-            return const Center(
-              child: Text('Belum ada klaim untuk ditinjau.'),
-            );
-          }
-          return ListView.separated(
-            padding: const EdgeInsets.all(16),
-            itemCount: rows.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 12),
-            itemBuilder: (context, i) {
-              final row = rows[i] as Map;
-              final time = DateTime.parse(row['created_at'] as String).toLocal();
-              final hasDraft = row['has_draft'] == true;
-              final draftFloor = row['draft_floor_number'];
-              final draftName = row['draft_plan_name'] as String?;
-              return Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        row['building_name'] as String,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(row['applicant_email'] as String),
-                      Text(
-                        '${MaterialLocalizations.of(context).formatMediumDate(time)} · ${TimeOfDay.fromDateTime(time).format(context)}',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      if (hasDraft) ...[
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          onPressed: busy ? null : () => previewDraft(row),
-                          icon: const Icon(Icons.layers_outlined, size: 18),
-                          label: Text(
-                            'Pratinjau denah awal · L$draftFloor${draftName == null ? '' : ' ($draftName)'}',
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          TextButton(
-                            onPressed: busy ? null : () => decide(row, false),
-                            child: const Text('Tolak'),
-                          ),
-                          FilledButton(
-                            onPressed: busy ? null : () => decide(row, true),
-                            child: const Text('Setujui'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          );
-        },
       ),
     );
   }
