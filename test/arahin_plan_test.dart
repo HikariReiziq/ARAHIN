@@ -225,7 +225,7 @@ void main() {
       await tester.tap(find.text('Pratinjau'));
       for (
         int i = 0;
-        i < 40 && find.text('Simpan berkas PNG').evaluate().isEmpty;
+        i < 40 && find.text('Pasang ke peta & terbitkan').evaluate().isEmpty;
         i++
       ) {
         await tester.pump(const Duration(milliseconds: 100));
@@ -234,11 +234,18 @@ void main() {
         );
       }
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Simpan berkas PNG'));
+      await tester.scrollUntilVisible(
+        find.text('Ekspor gambar PNG ke perangkat (opsional)'),
+        200,
+      );
+      await tester.tap(find.text('Ekspor gambar PNG ke perangkat (opsional)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unduh berkas PNG'));
       await tester.pump();
       expect(exported!.take(4), [137, 80, 78, 71]);
 
-      await tester.tap(find.text('Pasang ke peta dan terbitkan'));
+      await tester.ensureVisible(find.text('Pasang ke peta & terbitkan'));
+      await tester.tap(find.text('Pasang ke peta & terbitkan'));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump();
       await tester.tap(find.text('Gunakan posisi ini'));

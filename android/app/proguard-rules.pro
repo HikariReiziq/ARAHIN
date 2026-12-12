@@ -21,3 +21,6 @@
     @com.google.android.apps.common.proguard.UsedByNative *;
     @com.google.android.gms.common.annotation.KeepName *;
 }
+
+# Keep ARAHIN native Kotlin platform channel bridges intact under R8 release builds.
+-keep class com.fauzan.navbuilding.** { *; }

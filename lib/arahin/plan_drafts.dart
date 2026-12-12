@@ -2,9 +2,11 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'building_footprint.dart';
 import 'campus.dart';
+import 'management.dart';
 
 /// Persists local device floor plan drafts per `(buildingId, floorNumber)` so
 /// managers can edit implemented floors or compose initial claim drafts even
@@ -18,15 +20,20 @@ class PlanLocalDraftStore {
   static String _indexKey(String buildingId) =>
       'arahin.draft.index.v1.$buildingId';
 
+  static const _globalBuildingsKey = 'arahin.draft.buildings.v1';
+
   static Future<void> saveDraft({
     required String buildingId,
     required int floorNumber,
     required String name,
     required Json document,
+    String? buildingName,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final payload = {
       'building_id': buildingId,
+      if (buildingName != null && buildingName.trim().isNotEmpty)
+        'building_name': buildingName.trim(),
       'floor_number': floorNumber,
       'name': name,
       'document': document,
@@ -39,6 +46,32 @@ class PlanLocalDraftStore {
     if (!existing.contains(numStr)) {
       existing.add(numStr);
       await prefs.setStringList(_indexKey(buildingId), existing);
+    }
+    final allBuildings =
+        prefs.getStringList(_globalBuildingsKey) ?? <String>[];
+    if (!allBuildings.contains(buildingId)) {
+      allBuildings.add(buildingId);
+      await prefs.setStringList(_globalBuildingsKey, allBuildings);
+    }
+  }
+
+  static Future<List<Json>> listAllDrafts() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final buildingIds =
+          prefs.getStringList(_globalBuildingsKey) ?? const <String>[];
+      final out = <Json>[];
+      for (final bid in buildingIds) {
+        out.addAll(await listDrafts(bid));
+      }
+      out.sort((a, b) {
+        final sa = (a['saved_at'] as String?) ?? '';
+        final sb = (b['saved_at'] as String?) ?? '';
+        return sb.compareTo(sa);
+      });
+      return out;
+    } catch (_) {
+      return const [];
     }
   }
 
@@ -81,7 +114,22 @@ class PlanLocalDraftStore {
       final existing = prefs.getStringList(_indexKey(buildingId)) ?? <String>[];
       existing.remove(floorNumber.toString());
       await prefs.setStringList(_indexKey(buildingId), existing);
+      if (existing.isEmpty) {
+        final allBuildings =
+            prefs.getStringList(_globalBuildingsKey) ?? <String>[];
+        if (allBuildings.remove(buildingId)) {
+          await prefs.setStringList(_globalBuildingsKey, allBuildings);
+        }
+      }
     } catch (_) {}
+  }
+
+  static Future<void> deleteAllForBuilding(String buildingId) async {
+    final drafts = await listDrafts(buildingId);
+    for (final d in drafts) {
+      final n = d['floor_number'];
+      if (n is int) await deleteDraft(buildingId, n);
+    }
   }
 
   /// Converts an already-implemented [CampusFloor] (such as bundled Tower 2
@@ -154,6 +202,179 @@ class PlanLocalDraftStore {
           'corridors': [for (final c in floor.corridors) c.toJson()],
       },
     };
+  }
+}
+
+/// Unified cloud + local draft repository backed by Supabase
+/// `public.user_floor_drafts` (migration `202612120007_user_floor_drafts.sql`)
+/// and [PlanLocalDraftStore]. Guarantees floor plans saved in Studio are
+/// immediately available in the database AND selectable 1-tap on
+/// `ClaimBuildingPage`, with seamless offline fallback.
+class PlanDraftRepository {
+  const PlanDraftRepository._();
+
+  static Future<bool> saveDraft({
+    required SupabaseClient? client,
+    required String buildingId,
+    required String buildingName,
+    required int floorNumber,
+    required String name,
+    required Json document,
+  }) async {
+    await PlanLocalDraftStore.saveDraft(
+      buildingId: buildingId,
+      buildingName: buildingName,
+      floorNumber: floorNumber,
+      name: name,
+      document: document,
+    );
+    final user = signedInUser(client);
+    if (client == null || user == null) return false;
+    try {
+      await client
+          .from('user_floor_drafts')
+          .upsert({
+            'user_id': user.id,
+            'building_id': buildingId,
+            'building_name': buildingName,
+            'floor_number': floorNumber,
+            'name': name,
+            'document': document,
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          }, onConflict: 'user_id,building_id,floor_number')
+          .timeout(const Duration(seconds: 8));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<List<Json>> listDraftsForBuilding(
+    SupabaseClient? client,
+    String buildingId,
+  ) async {
+    final byFloor = <int, Json>{};
+    final user = signedInUser(client);
+    if (client != null && user != null) {
+      try {
+        final rows = await client
+            .from('user_floor_drafts')
+            .select('building_id,building_name,floor_number,name,document,updated_at')
+            .eq('user_id', user.id)
+            .eq('building_id', buildingId)
+            .order('floor_number')
+            .timeout(const Duration(seconds: 6));
+        for (final raw in rows) {
+          final r = Map<String, dynamic>.from(raw);
+          r['cloud_draft'] = true;
+          r['local_draft'] = true;
+          r['saved_at'] = r['updated_at'];
+          final n = r['floor_number'];
+          if (n is int) byFloor[n] = r;
+        }
+      } catch (_) {}
+    }
+    for (final local in await PlanLocalDraftStore.listDrafts(buildingId)) {
+      final n = local['floor_number'];
+      if (n is int) {
+        final existing = byFloor[n];
+        if (existing == null ||
+            ((local['saved_at'] as String?) ?? '').compareTo(
+                  (existing['saved_at'] as String?) ?? '',
+                ) >=
+                0) {
+          byFloor[n] = {
+            ...local,
+            if (existing != null) 'cloud_draft': true,
+          };
+        }
+      }
+    }
+    final list = byFloor.values.toList()
+      ..sort(
+        (a, b) => (a['floor_number'] as int).compareTo(b['floor_number'] as int),
+      );
+    return list;
+  }
+
+  static Future<List<Json>> listAllUserDrafts(SupabaseClient? client) async {
+    final byKey = <String, Json>{};
+    final user = signedInUser(client);
+    if (client != null && user != null) {
+      try {
+        final rows = await client
+            .from('user_floor_drafts')
+            .select('building_id,building_name,floor_number,name,document,updated_at')
+            .eq('user_id', user.id)
+            .order('updated_at', ascending: false)
+            .timeout(const Duration(seconds: 6));
+        for (final raw in rows) {
+          final r = Map<String, dynamic>.from(raw);
+          r['cloud_draft'] = true;
+          r['local_draft'] = true;
+          r['saved_at'] = r['updated_at'];
+          final k = '${r['building_id']}::${r['floor_number']}';
+          byKey[k] = r;
+        }
+      } catch (_) {}
+    }
+    for (final local in await PlanLocalDraftStore.listAllDrafts()) {
+      final k = '${local['building_id']}::${local['floor_number']}';
+      final existing = byKey[k];
+      if (existing == null ||
+          ((local['saved_at'] as String?) ?? '').compareTo(
+                (existing['saved_at'] as String?) ?? '',
+              ) >=
+              0) {
+        byKey[k] = {
+          ...local,
+          if (existing != null) 'cloud_draft': true,
+        };
+      }
+    }
+    final out = byKey.values.toList()
+      ..sort((a, b) {
+        final sa = (a['saved_at'] as String?) ?? '';
+        final sb = (b['saved_at'] as String?) ?? '';
+        return sb.compareTo(sa);
+      });
+    return out;
+  }
+
+  static Future<void> deleteDraft({
+    required SupabaseClient? client,
+    required String buildingId,
+    required int floorNumber,
+  }) async {
+    await PlanLocalDraftStore.deleteDraft(buildingId, floorNumber);
+    final user = signedInUser(client);
+    if (client == null || user == null) return;
+    try {
+      await client
+          .from('user_floor_drafts')
+          .delete()
+          .eq('user_id', user.id)
+          .eq('building_id', buildingId)
+          .eq('floor_number', floorNumber)
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {}
+  }
+
+  static Future<void> deleteAllForBuilding({
+    required SupabaseClient? client,
+    required String buildingId,
+  }) async {
+    await PlanLocalDraftStore.deleteAllForBuilding(buildingId);
+    final user = signedInUser(client);
+    if (client == null || user == null) return;
+    try {
+      await client
+          .from('user_floor_drafts')
+          .delete()
+          .eq('user_id', user.id)
+          .eq('building_id', buildingId)
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {}
   }
 }
 

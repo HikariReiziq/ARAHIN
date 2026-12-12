@@ -425,6 +425,26 @@ const planSymbols = <PlanSymbolSpec>[
     iconAsset: 'assets/arahin/symbols/chair.png',
   ),
   PlanSymbolSpec(
+    id: 'bed',
+    label: 'Tempat tidur',
+    category: SymbolCategory.interior,
+    icon: Icons.bed_outlined,
+    widthFactor: 1.85,
+    heightFactor: 2.15,
+    vector: true,
+    resizableAxes: true,
+  ),
+  PlanSymbolSpec(
+    id: 'car',
+    label: 'Mobil carport',
+    category: SymbolCategory.traffic,
+    icon: Icons.directions_car_outlined,
+    widthFactor: 1.55,
+    heightFactor: 2.7,
+    vector: true,
+    resizableAxes: true,
+  ),
+  PlanSymbolSpec(
     id: 'sofa',
     label: 'Sofa',
     category: SymbolCategory.interior,
@@ -1055,6 +1075,85 @@ class _FloorVectorPainter extends CustomPainter {
         for (var i = 0; i < stripes; i++) {
           canvas.drawRect(Rect.fromLTWH(w * 0.1, i * sh * 2, w * 0.8, sh), stripe);
         }
+      case 'bed':
+        final bedFrame = Paint()
+          ..color = const Color(0xffFFFFFF)
+          ..style = PaintingStyle.fill;
+        final bedStroke = Paint()
+          ..color = const Color(0xff2C3E37)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = (math.min(w, h) * 0.045).clamp(1.2, 2.4);
+        final blanket = Paint()
+          ..color = const Color(0xffDCE9E2)
+          ..style = PaintingStyle.fill;
+        final r = RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.06, h * 0.04, w * 0.88, h * 0.92),
+          const Radius.circular(4),
+        );
+        canvas.drawRRect(r, bedFrame);
+        canvas.drawRect(
+          Rect.fromLTWH(w * 0.06, h * 0.36, w * 0.88, h * 0.60),
+          blanket,
+        );
+        canvas.drawLine(
+          Offset(w * 0.06, h * 0.36),
+          Offset(w * 0.94, h * 0.36),
+          bedStroke,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(w * 0.13, h * 0.10, w * 0.33, h * 0.19),
+            const Radius.circular(3),
+          ),
+          bedStroke,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(w * 0.54, h * 0.10, w * 0.33, h * 0.19),
+            const Radius.circular(3),
+          ),
+          bedStroke,
+        );
+        canvas.drawRRect(r, bedStroke);
+      case 'car':
+        final carFill = Paint()
+          ..color = const Color(0xffFFFFFF)
+          ..style = PaintingStyle.fill;
+        final carGlass = Paint()
+          ..color = const Color(0xffDDE7EC)
+          ..style = PaintingStyle.fill;
+        final carStroke = Paint()
+          ..color = const Color(0xff1E2D28)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = (math.min(w, h) * 0.06).clamp(1.4, 2.6);
+        final body = RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.12, h * 0.04, w * 0.76, h * 0.92),
+          Radius.circular(w * 0.26),
+        );
+        canvas.drawRRect(body, carFill);
+        // Windshield & rear glass
+        final frontGlass = RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.20, h * 0.23, w * 0.60, h * 0.18),
+          Radius.circular(w * 0.08),
+        );
+        final rearGlass = RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.22, h * 0.66, w * 0.56, h * 0.13),
+          Radius.circular(w * 0.07),
+        );
+        canvas.drawRRect(frontGlass, carGlass);
+        canvas.drawRRect(frontGlass, carStroke);
+        canvas.drawRRect(rearGlass, carGlass);
+        canvas.drawRRect(rearGlass, carStroke);
+        // Mirrors
+        canvas.drawOval(
+          Rect.fromLTWH(w * 0.02, h * 0.30, w * 0.11, h * 0.07),
+          carStroke,
+        );
+        canvas.drawOval(
+          Rect.fromLTWH(w * 0.87, h * 0.30, w * 0.11, h * 0.07),
+          carStroke,
+        );
+        canvas.drawRRect(body, carStroke);
       case 'traffic_arrow':
         final arrow = Paint()
           ..color = const Color(0xff185640)

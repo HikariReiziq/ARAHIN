@@ -9,6 +9,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var sensorChannelManager: SensorChannelManager? = null
+    private var speechChannelManager: SpeechChannelManager? = null
 
     private var exportResult: MethodChannel.Result? = null
     private var exportBytes: ByteArray? = null
@@ -16,6 +17,9 @@ class MainActivity : FlutterActivity() {
     @Deprecated("FlutterActivity uses onActivityResult for plugin interoperability")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (speechChannelManager?.handleActivityResult(requestCode, resultCode, data) == true) {
+            return
+        }
         if (requestCode != 6021) return
         val result = exportResult ?: return
         val bytes = exportBytes
@@ -66,6 +70,10 @@ class MainActivity : FlutterActivity() {
             context = this,
             messenger = flutterEngine.dartExecutor.binaryMessenger,
         )
+        speechChannelManager = SpeechChannelManager(
+            activity = this,
+            messenger = flutterEngine.dartExecutor.binaryMessenger,
+        )
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.fauzan.navbuilding/screen_wake",
@@ -96,6 +104,7 @@ class MainActivity : FlutterActivity() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         gnss?.pause()
         sensorChannelManager?.pauseAll()
+        speechChannelManager?.pause()
         super.onPause()
     }
 
@@ -105,6 +114,8 @@ class MainActivity : FlutterActivity() {
         gnss = null
         sensorChannelManager?.dispose()
         sensorChannelManager = null
+        speechChannelManager?.dispose()
+        speechChannelManager = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 }

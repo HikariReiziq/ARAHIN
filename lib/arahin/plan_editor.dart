@@ -14,6 +14,7 @@ import 'campus.dart';
 import 'catalog.dart';
 import 'plan_ai_standardizer.dart';
 import 'plan_alignment.dart';
+import 'plan_architectural_renderer.dart';
 import 'plan_drafts.dart';
 import 'plan_symbols.dart';
 import 'plan_templates.dart';
@@ -109,7 +110,7 @@ class _PlanEditorState extends State<PlanEditor> {
   String query = '';
   bool showGrid = true, snapGrid = true, showPins = true;
   double baseOpacity = 0.45;
-  bool busy = false, rendering = false, hidePins = false;
+  bool busy = false, rendering = false, hidePins = false, _closing = false;
   String? message;
 
   // Marquee multi-select rectangle in canvas local coordinates
@@ -141,8 +142,10 @@ class _PlanEditorState extends State<PlanEditor> {
               }));
     if (footprint != null) {
       alignment ??= footprint!.toAlignmentJson();
+      loadingFootprint = false;
+    } else {
+      _loadBuildingFootprint();
     }
-    _loadBuildingFootprint();
   }
 
   Future<void> _loadBuildingFootprint() async {
@@ -679,19 +682,37 @@ class _PlanEditorState extends State<PlanEditor> {
           buildingName: widget.pin.name,
         );
     final floorNum = int.tryParse(floor.text.trim()) ?? 1;
+    final chosenTemplate =
+        templateId ??
+        PlanTemplateGenerator.recommendTemplateId(
+          fp,
+          category: widget.pin.category,
+          floorNumber: floorNum,
+        );
     setState(() {
       message =
-          'Menyusun rekomendasi denah mengikuti bentuk gedung ${widget.pin.name} (${fp.widthM.round()}m x ${fp.lengthM.round()}m)...';
+          'Menyusun denah arsitektur ${widget.pin.name} (${fp.widthM.round()}m x ${fp.lengthM.round()}m)...';
     });
     final result = await standardizer.recommendForFootprint(
       footprint: fp,
       buildingName: widget.pin.name,
       floorNumber: floorNum,
-      templateId: templateId,
+      templateId: chosenTemplate,
     );
+    Uint8List? renderedPlate;
+    if (result.source == 'template_offline') {
+      renderedPlate = await ArchitecturalFloorplateRenderer.render(
+        templateId: chosenTemplate,
+        footprint: fp,
+      );
+    }
     if (!mounted) return;
     _recordUndo();
     setState(() {
+      if (renderedPlate != null) {
+        base = renderedPlate;
+        baseOpacity = 1.0;
+      }
       elements = result.elements;
       if (result.corridors.isNotEmpty) corridors = result.corridors;
       alignment = fp.toAlignmentJson();
@@ -700,12 +721,12 @@ class _PlanEditorState extends State<PlanEditor> {
         name.text = result.suggestedFloorName!;
       }
       message = result.source == 'template_offline'
-          ? 'Template ${fp.shapeLabel} diterapkan (${result.elements.length} elemen, mode offline).'
+          ? 'Template arsitektur ${fp.shapeLabel} diterapkan (${result.elements.length} pin ruang). Anda tetap dapat menggeser atau menambah simbol.'
           : 'Rekomendasi AI selesai (${result.elements.length} elemen menyesuaikan bentuk ${fp.shapeLabel}).';
     });
   }
 
-  void applyTemplateOffline(String templateId) {
+  Future<void> applyTemplateOffline(String templateId) async {
     final fp =
         footprint ??
         BuildingFootprint.fallback(
@@ -719,21 +740,45 @@ class _PlanEditorState extends State<PlanEditor> {
       floorNumber: floorNum,
       buildingName: widget.pin.name,
     );
+    final plate = await ArchitecturalFloorplateRenderer.render(
+      templateId: templateId,
+      footprint: fp,
+    );
+    if (!mounted) return;
     _recordUndo();
     setState(() {
+      base = plate;
+      baseOpacity = 1.0;
       elements = generated.elements;
       corridors = generated.corridors;
       alignment = fp.toAlignmentJson();
       selectedIds.clear();
       name.text = generated.suggestedName;
       message =
-          'Template dipasang mengikuti bentuk gedung (${fp.widthM.round()}m x ${fp.lengthM.round()}m).';
+          'Template arsitektur dipasang (${fp.widthM.round()}m x ${fp.lengthM.round()}m). Geser pin atau tambah simbol sesuka Anda.';
     });
   }
 
   Future<Uint8List> render() async {
-    final boundary =
-        capture.currentContext!.findRenderObject() as RenderRepaintBoundary;
+    RenderRepaintBoundary? boundary;
+    for (var attempt = 0; attempt < 6; attempt++) {
+      final ctx = capture.currentContext;
+      final ro = ctx?.findRenderObject();
+      if (ro is RenderRepaintBoundary &&
+          ro.hasSize &&
+          !ro.size.isEmpty &&
+          !ro.debugNeedsPaint) {
+        boundary = ro;
+        break;
+      }
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    boundary ??=
+        capture.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+    if (boundary == null || !boundary.hasSize || boundary.size.isEmpty) {
+      if (base != null) return base!;
+      throw StateError('Kanvas denah belum selesai dirender.');
+    }
     final pixelRatio = (960 / math.max(1.0, boundary.size.width)).clamp(
       1.5,
       4.0,
@@ -765,7 +810,8 @@ class _PlanEditorState extends State<PlanEditor> {
               : 'Denah belum terbit di server. Kamu tetap dapat menyimpannya sebagai draf lokal.',
         );
       }
-    } catch (_) {
+    } catch (e) {
+      debugPrint('PlanEditor action error: $e');
       if (mounted) {
         setState(
           () => message =
@@ -773,7 +819,7 @@ class _PlanEditorState extends State<PlanEditor> {
         );
       }
     } finally {
-      if (mounted) {
+      if (mounted && !_closing) {
         setState(() {
           busy = false;
           rendering = false;
@@ -815,16 +861,19 @@ class _PlanEditorState extends State<PlanEditor> {
     await WidgetsBinding.instance.endOfFrame;
     final backgroundPng = await render();
     final document = _buildDocumentPayload(backgroundPng);
-    await PlanLocalDraftStore.saveDraft(
+    final syncedCloud = await PlanDraftRepository.saveDraft(
+      client: widget.client,
       buildingId: widget.pin.id,
+      buildingName: widget.pin.name,
       floorNumber: number,
       name: title,
       document: document,
     );
     if (!mounted) return;
     setState(() {
-      message =
-          'Draf lokal Lantai $number tersimpan di perangkat. Kamu bisa lanjut mengedit atau menerbitkannya nanti.';
+      message = syncedCloud
+          ? 'Draf Lantai $number tersimpan di database akun dan siap dipilih saat pengajuan klaim.'
+          : 'Draf Lantai $number tersimpan di perangkat dan siap dipilih saat pengajuan klaim.';
     });
   }
 
@@ -840,6 +889,10 @@ class _PlanEditorState extends State<PlanEditor> {
         'Tambahkan elemen, pilih template, atau unggah gambar denah dahulu.',
       );
     }
+    // Capture BOTH the pin-annotated preview PNG and the clean pin-free
+    // background PNG while PlanEditor is onscreen & painted, BEFORE pushing
+    // _PlanPreviewPage (avoids RenderRepaintBoundary.debugNeedsPaint failures
+    // during route pop transitions on real Android devices).
     setState(() {
       selectedIds.clear();
       rendering = true;
@@ -849,184 +902,42 @@ class _PlanEditorState extends State<PlanEditor> {
     await WidgetsBinding.instance.endOfFrame;
     final png = await render();
     if (!mounted) return;
-    final fileNameController = TextEditingController(text: title);
+    setState(() => hidePins = true);
+    await WidgetsBinding.instance.endOfFrame;
+    await WidgetsBinding.instance.endOfFrame;
+    final backgroundPng = await render();
+    if (!mounted) return;
+    setState(() {
+      rendering = false;
+      hidePins = false;
+    });
     final pins = elements.where((e) => e['tool'] == 'pin').toList();
 
-    final action = await Navigator.push<String>(
+    final previewOutcome = await Navigator.push<({String action, Json? alignment})>(
       context,
       MaterialPageRoute(
-        builder: (ctx) => Scaffold(
-          appBar: AppBar(title: const Text('Pratinjau denah')),
-          body: SafeArea(
-            child: ListView(
-              padding: const EdgeInsets.all(18),
-              children: [
-                Text(title, style: Theme.of(ctx).textTheme.headlineMedium),
-                Text(
-                  '${widget.pin.name} · Lantai $number${footprint != null ? " · ${footprint!.widthM.round()}m x ${footprint!.lengthM.round()}m" : ""}',
-                  style: Theme.of(ctx).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 12),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(18),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: const Color(0xffEFEAE0),
-                      border: Border.all(color: ArahinPalette.of(ctx).border),
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: AspectRatio(
-                      aspectRatio: footprint?.aspectRatio ?? (4 / 3),
-                      child: Image.memory(png, fit: BoxFit.contain),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    ArahinStatusPill(
-                      label: '${elements.length} elemen',
-                      background: ArahinPalette.of(ctx).forestSoft,
-                      foreground: ArahinPalette.of(ctx).forest,
-                      icon: Icons.layers_outlined,
-                    ),
-                    ArahinStatusPill(
-                      label: '${pins.length} pin ruangan',
-                      background: ArahinPalette.of(ctx).terracottaSoft,
-                      foreground: ArahinPalette.of(ctx).terracotta,
-                      icon: Icons.location_on_rounded,
-                    ),
-                    if (footprint != null)
-                      ArahinStatusPill(
-                        label: footprint!.shapeLabel,
-                        background: ArahinPalette.of(ctx).gpsBlueSoft,
-                        foreground: ArahinPalette.of(ctx).gpsBlue,
-                        icon: Icons.pentagon_outlined,
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: fileNameController,
-                  decoration: const InputDecoration(
-                    labelText: 'Nama berkas ekspor PNG',
-                    suffixText: '.png',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.download_rounded),
-                  label: const Text('Simpan berkas PNG'),
-                  onPressed: () async {
-                    final exportName = fileNameController.text.trim().isEmpty
-                        ? title
-                        : fileNameController.text.trim();
-                    try {
-                      final ok =
-                          await const MethodChannel('id.arahin.campus/export')
-                              .invokeMethod<bool>('savePng', {
-                                'name': exportName.endsWith('.png')
-                                    ? exportName
-                                    : '$exportName.png',
-                                'bytes': png,
-                              });
-                      if (ctx.mounted && ok == true) {
-                        ScaffoldMessenger.of(ctx).showSnackBar(
-                          const SnackBar(content: Text('Berkas PNG tersimpan')),
-                        );
-                      }
-                    } catch (_) {
-                      if (ctx.mounted) {
-                        ScaffoldMessenger.of(ctx).showSnackBar(
-                          const SnackBar(content: Text('PNG gagal disimpan')),
-                        );
-                      }
-                    }
-                  },
-                ),
-                const SizedBox(height: 10),
-                if (!widget.draftMode)
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.explore_outlined),
-                    label: Text(
-                      alignment?['orientationConfirmed'] == true
-                          ? 'Simpan sebagai draf lokal'
-                          : 'Tentukan arah & simpan draf lokal',
-                    ),
-                    onPressed: () async {
-                      if (alignment?['orientationConfirmed'] == true) {
-                        Navigator.pop(ctx, 'draft');
-                        return;
-                      }
-                      final next = await Navigator.push<Json>(
-                        ctx,
-                        MaterialPageRoute(
-                          builder: (_) => PlanAlignmentPage(
-                            center: widget.pin.center,
-                            preview: png,
-                            initial: alignment,
-                            footprint: footprint,
-                            buildingId: widget.pin.id,
-                            buildingName: widget.pin.name,
-                          ),
-                        ),
-                      );
-                      if (next != null && ctx.mounted) {
-                        alignment = next;
-                        Navigator.pop(ctx, 'draft');
-                      }
-                    },
-                  ),
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  icon: const Icon(Icons.layers_rounded),
-                  label: Text(
-                    widget.draftMode
-                        ? 'Pasang ke peta dan lampirkan ke klaim'
-                        : widget.canPublish && widget.client != null
-                        ? 'Pasang ke peta dan terbitkan'
-                        : 'Pasang ke peta dan simpan draf',
-                  ),
-                  onPressed: () async {
-                    final next = await Navigator.push<Json>(
-                      ctx,
-                      MaterialPageRoute(
-                        builder: (_) => PlanAlignmentPage(
-                          center: widget.pin.center,
-                          preview: png,
-                          initial: alignment,
-                          footprint: footprint,
-                          buildingId: widget.pin.id,
-                          buildingName: widget.pin.name,
-                        ),
-                      ),
-                    );
-                    if (next != null && ctx.mounted) {
-                      alignment = next;
-                      Navigator.pop(
-                        ctx,
-                        widget.canPublish && widget.client != null ||
-                                widget.draftMode
-                            ? 'publish'
-                            : 'draft',
-                      );
-                    }
-                  },
-                ),
-              ],
-            ),
-          ),
+        builder: (_) => _PlanPreviewPage(
+          title: title,
+          buildingId: widget.pin.id,
+          buildingName: widget.pin.name,
+          buildingCenter: widget.pin.center,
+          floorNumber: number,
+          png: png,
+          elementCount: elements.length,
+          pinCount: pins.length,
+          footprint: footprint,
+          initialAlignment: alignment,
+          draftMode: widget.draftMode,
+          canPublish: widget.canPublish && widget.client != null,
         ),
       ),
     );
-    fileNameController.dispose();
-    if (!mounted || action == null) return;
+    if (!mounted || previewOutcome == null) return;
+    if (previewOutcome.alignment != null) {
+      alignment = previewOutcome.alignment;
+    }
+    final action = previewOutcome.action;
 
-    setState(() => hidePins = true);
-    await WidgetsBinding.instance.endOfFrame;
-    final backgroundPng = await render();
     final document = _buildDocumentPayload(backgroundPng);
     if (utf8.encode(jsonEncode(document)).length > 5900000) {
       throw const FormatException(
@@ -1040,8 +951,10 @@ class _PlanEditorState extends State<PlanEditor> {
         floorNumber: number,
         name: title,
         document: document,
+        buildingName: widget.pin.name,
       );
       if (mounted) {
+        _closing = true;
         Navigator.pop(
           context,
           PlanDraftBundle(
@@ -1055,13 +968,18 @@ class _PlanEditorState extends State<PlanEditor> {
     }
 
     if (action == 'draft' || !widget.canPublish || widget.client == null) {
-      await PlanLocalDraftStore.saveDraft(
+      await PlanDraftRepository.saveDraft(
+        client: widget.client,
         buildingId: widget.pin.id,
+        buildingName: widget.pin.name,
         floorNumber: number,
         name: title,
         document: document,
       );
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) {
+        _closing = true;
+        Navigator.pop(context, true);
+      }
       return;
     }
 
@@ -1086,16 +1004,33 @@ class _PlanEditorState extends State<PlanEditor> {
         );
       }
     }
-    await PlanLocalDraftStore.deleteDraft(widget.pin.id, number);
-    if (mounted) Navigator.pop(context, true);
+    await PlanDraftRepository.deleteDraft(
+      client: widget.client,
+      buildingId: widget.pin.id,
+      floorNumber: number,
+    );
+    if (mounted) {
+      _closing = true;
+      Navigator.pop(context, true);
+    }
   }
 
   String _compactEditorPinLabel(Json e) {
     final full = (e['label'] as String?) ?? '';
-    if (elements.length <= 14) return full;
     final id = (e['id'] as String?) ?? '';
-    if (RegExp(r'^\d{3,4}[A-Za-z]?$').hasMatch(id)) return id;
+    if (elements.length > 14 && RegExp(r'^\d{3,4}[A-Za-z]?$').hasMatch(id)) {
+      return id;
+    }
     return full
+        .replaceFirst('Dapur & Ruang Makan', 'Dapur')
+        .replaceFirst('Carport / Garasi', 'Carport')
+        .replaceFirst('Kamar Tidur Utama', 'K. Utama')
+        .replaceFirst('Kamar Tidur ', 'Kamar ')
+        .replaceFirst('Kamar Mandi Atas', 'KM Atas')
+        .replaceFirst('Kamar Mandi', 'KM')
+        .replaceFirst('Ruang Keluarga Atas', 'R. Kel.')
+        .replaceFirst('Ruang Tamu', 'R. Tamu')
+        .replaceFirst('Tangga ke Lantai 2', 'Tangga')
         .replaceFirst('Ruang Dosen ', '')
         .replaceFirst('Kelas ', '')
         .replaceFirst('Toilet Wanita', 'WC W')
@@ -1115,8 +1050,8 @@ class _PlanEditorState extends State<PlanEditor> {
     final wScale = (e['wScale'] as num?)?.toDouble() ?? 1.0;
     final hScale = (e['hScale'] as num?)?.toDouble() ?? 1.0;
     final angle = (e['angle'] as num?)?.toDouble() ?? 0.0;
-    final isDensePin = e['tool'] == 'pin' && elements.length > 14;
-    final size = width * (isDensePin ? 0.048 : 0.068) * scale;
+    final isPin = e['tool'] == 'pin';
+    final size = width * (isPin ? 0.048 : 0.068) * scale;
     return Transform.rotate(
       angle: angle * math.pi / 180,
       child: FloorSymbolWidget(
@@ -2127,7 +2062,7 @@ class _PlanEditorState extends State<PlanEditor> {
                 itemBuilder: (context, i) {
                   final tpl = filteredTemplates[i];
               return SizedBox(
-                width: 196,
+                width: 210,
                 child: Material(
                   color: p.warmPaper,
                   shape: RoundedRectangleBorder(
@@ -2136,7 +2071,7 @@ class _PlanEditorState extends State<PlanEditor> {
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
-                    onTap: () => applyTemplateOffline(tpl.id),
+                    onTap: () => run(() => applyTemplateOffline(tpl.id)),
                     child: Padding(
                       padding: const EdgeInsets.all(10),
                       child: Column(
@@ -2168,15 +2103,19 @@ class _PlanEditorState extends State<PlanEditor> {
                           ),
                           Row(
                             children: [
-                              Text(
-                                'Ketuk pakai',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: p.forest,
+                              Expanded(
+                                child: Text(
+                                  'Ketuk pakai',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: p.forest,
+                                  ),
                                 ),
                               ),
-                              const Spacer(),
+                              const SizedBox(width: 6),
                               InkWell(
                                 onTap: busy
                                     ? null
@@ -2322,8 +2261,14 @@ class _PlanEditorState extends State<PlanEditor> {
           absorbing: busy,
           child: Column(
             children: [
-              if (busy || loadingFootprint) const LinearProgressIndicator(),
+              SizedBox(
+                height: 3,
+                child: (busy || loadingFootprint)
+                    ? const LinearProgressIndicator(minHeight: 3)
+                    : null,
+              ),
               Expanded(
+                key: const ValueKey('plan-editor-workspace'),
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     if (constraints.maxWidth > 760) {
@@ -2724,4 +2669,244 @@ class _CanvasGridPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_CanvasGridPainter oldDelegate) => false;
+}
+
+/// Dedicated StatefulWidget for floor plan preview so [TextEditingController]
+/// is safely owned and disposed in its own [State.dispose] lifecycle (never
+/// racing with [Navigator.pop] transitions).
+class _PlanPreviewPage extends StatefulWidget {
+  const _PlanPreviewPage({
+    required this.title,
+    required this.buildingId,
+    required this.buildingName,
+    required this.buildingCenter,
+    required this.floorNumber,
+    required this.png,
+    required this.elementCount,
+    required this.pinCount,
+    required this.footprint,
+    required this.initialAlignment,
+    required this.draftMode,
+    required this.canPublish,
+  });
+
+  final String title;
+  final String buildingId;
+  final String buildingName;
+  final dynamic buildingCenter;
+  final int floorNumber;
+  final Uint8List png;
+  final int elementCount;
+  final int pinCount;
+  final BuildingFootprint? footprint;
+  final Json? initialAlignment;
+  final bool draftMode;
+  final bool canPublish;
+
+  @override
+  State<_PlanPreviewPage> createState() => _PlanPreviewPageState();
+}
+
+class _PlanPreviewPageState extends State<_PlanPreviewPage> {
+  late final TextEditingController _fileNameController = TextEditingController(
+    text: widget.title,
+  );
+  bool _openingAlignment = false;
+
+  @override
+  void dispose() {
+    _fileNameController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _alignAndFinish(String action) async {
+    if (_openingAlignment) return;
+    setState(() => _openingAlignment = true);
+    try {
+      final next = await Navigator.push<Json>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => PlanAlignmentPage(
+            center: widget.buildingCenter,
+            preview: widget.png,
+            initial: widget.initialAlignment,
+            footprint: widget.footprint,
+            buildingId: widget.buildingId,
+            buildingName: widget.buildingName,
+          ),
+        ),
+      );
+      if (!mounted || next == null) return;
+      // Wait for the popped PlanAlignmentPage route frame to settle cleanly
+      // before popping this preview route to avoid teardown races.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      Navigator.pop(context, (action: action, alignment: next));
+    } finally {
+      if (mounted) setState(() => _openingAlignment = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ArahinPalette.of(context);
+    final fp = widget.footprint;
+    final hasConfirmedDir =
+        widget.initialAlignment?['orientationConfirmed'] == true;
+
+    return Scaffold(
+      backgroundColor: p.warmPaper,
+      appBar: AppBar(title: const Text('Pratinjau denah')),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(18),
+          children: [
+            Text(widget.title, style: Theme.of(context).textTheme.headlineMedium),
+            Text(
+              '${widget.buildingName} · Lantai ${widget.floorNumber}${fp != null ? " · ${fp.widthM.round()}m x ${fp.lengthM.round()}m" : ""}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xffEFEAE0),
+                  border: Border.all(color: p.border),
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: AspectRatio(
+                  aspectRatio: fp?.aspectRatio ?? (4 / 3),
+                  child: Image.memory(widget.png, fit: BoxFit.contain),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ArahinStatusPill(
+                  label: '${widget.elementCount} elemen',
+                  background: p.forestSoft,
+                  foreground: p.forest,
+                  icon: Icons.layers_outlined,
+                ),
+                ArahinStatusPill(
+                  label: '${widget.pinCount} pin ruangan',
+                  background: p.terracottaSoft,
+                  foreground: p.terracotta,
+                  icon: Icons.location_on_rounded,
+                ),
+                if (fp != null)
+                  ArahinStatusPill(
+                    label: fp.shapeLabel,
+                    background: p.gpsBlueSoft,
+                    foreground: p.gpsBlue,
+                    icon: Icons.pentagon_outlined,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              icon: const Icon(Icons.layers_rounded),
+              label: Text(
+                widget.draftMode
+                    ? 'Pasang ke peta & lampirkan ke klaim'
+                    : widget.canPublish
+                    ? 'Pasang ke peta & terbitkan'
+                    : 'Pasang ke peta & simpan denah',
+              ),
+              onPressed: _openingAlignment
+                  ? null
+                  : () => _alignAndFinish(
+                      widget.canPublish || widget.draftMode
+                          ? 'publish'
+                          : 'draft',
+                    ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Denah akan tersimpan di draf akun Anda sehingga langsung muncul di peta dan siap dipilih saat mengajukan klaim bangunan (tidak perlu unduh atau unggah ulang PNG).',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (!widget.draftMode && hasConfirmedDir) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.save_outlined),
+                label: const Text('Simpan draf tanpa ubah arah peta'),
+                onPressed: _openingAlignment
+                    ? null
+                    : () => Navigator.pop(context, (
+                        action: 'draft',
+                        alignment: widget.initialAlignment,
+                      )),
+              ),
+            ],
+            const SizedBox(height: 16),
+            ArahinSectionCard(
+              children: [
+                ExpansionTile(
+                  leading: Icon(Icons.download_outlined, color: p.mutedInk),
+                  title: Text(
+                    'Ekspor gambar PNG ke perangkat (opsional)',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      color: p.ink,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                  children: [
+                    TextField(
+                      controller: _fileNameController,
+                      decoration: const InputDecoration(
+                        labelText: 'Nama berkas ekspor PNG',
+                        suffixText: '.png',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.download_rounded),
+                      label: const Text('Unduh berkas PNG'),
+                      onPressed: () async {
+                        final exportName =
+                            _fileNameController.text.trim().isEmpty
+                            ? widget.title
+                            : _fileNameController.text.trim();
+                        try {
+                          final ok = await const MethodChannel(
+                            'id.arahin.campus/export',
+                          ).invokeMethod<bool>('savePng', {
+                            'name': exportName.endsWith('.png')
+                                ? exportName
+                                : '$exportName.png',
+                            'bytes': widget.png,
+                          });
+                          if (context.mounted && ok == true) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Berkas PNG tersimpan'),
+                              ),
+                            );
+                          }
+                        } catch (_) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('PNG gagal disimpan'),
+                              ),
+                            );
+                          }
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

@@ -44,6 +44,7 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
   int selected = 0;
   bool boxAdjustMode = true;
   bool snappingOsm = false;
+  final MapController _mapController = MapController();
   late BuildingFootprint? activeFootprint = widget.footprint;
 
   late double radiusM = (() {
@@ -70,6 +71,17 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
   });
 
   late final image = MemoryImage(widget.preview);
+
+  late final double _initialZoom = (() {
+    final b = _currentBox;
+    return math.max(b.widthM, b.lengthM) <= 18.0 ? 20.6 : 19.3;
+  })();
+
+  @override
+  void dispose() {
+    _mapController.dispose();
+    super.dispose();
+  }
 
   BuildingFootprint get _currentBox {
     final align = FloorAlignment(
@@ -187,18 +199,23 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
     );
     final overlayCenter = align.at(0.5, 0.5);
     final box = _currentBox;
-    final upBearing = ((align.upBearing % 360) + 360) % 360;
+    final rawUp = align.upBearing;
+    final upBearing = rawUp.isFinite ? ((rawUp % 360) + 360) % 360 : 0.0;
+    final safeWidthM = box.widthM.isFinite ? box.widthM.clamp(4.0, 80.0) : 10.0;
+    final safeLengthM =
+        box.lengthM.isFinite ? box.lengthM.clamp(4.0, 80.0) : 12.0;
     final area =
         (points[1].longitude - points[0].longitude) *
             (points[2].latitude - points[0].latitude) -
         (points[1].latitude - points[0].latitude) *
             (points[2].longitude - points[0].longitude);
-    final inverted = area >= -1e-12;
+    final degenerate = !area.isFinite || area.abs() < 1e-12;
+    final inverted = !area.isFinite || area >= -1e-12;
 
     return Scaffold(
       backgroundColor: p.warmPaper,
       appBar: AppBar(
-        title: const Text('Tentukan arah & pasang di peta'),
+        title: const Text('Arah & posisi peta'),
         actions: [
           TextButton.icon(
             onPressed: snappingOsm ? null : _autoSnapToOsm,
@@ -227,7 +244,7 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          '1. Arah sisi atas denah: ${cardinal(upBearing)} (${upBearing.round()}°) · ${box.widthM.round()}x${box.lengthM.round()} m',
+                          '1. Sisi atas denah: ${cardinal(upBearing)} (${upBearing.round()}°) · ${safeWidthM.round()}x${safeLengthM.round()} m',
                           style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: p.ink,
                             fontWeight: FontWeight.w700,
@@ -277,7 +294,7 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
                     child: Row(
                       children: [
                         ChoiceChip(
-                          label: const Text('Geser & skala manual'),
+                          label: const Text('Geser & skala'),
                           selected: boxAdjustMode,
                           onSelected: (_) => setState(() => boxAdjustMode = true),
                         ),
@@ -305,45 +322,16 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
                 ],
               ),
             ),
-            if (inverted)
-              Container(
-                margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: p.terracottaSoft,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.warning_amber_rounded, color: p.terracotta),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Urutan sudut terbalik (cermin).',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: p.ink,
-                        ),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: _mirrorFix,
-                      child: const Text('Perbaiki'),
-                    ),
-                  ],
-                ),
-              ),
             Expanded(
+              key: const ValueKey('align-map-stage'),
               child: Stack(
                 children: [
                   FlutterMap(
+                    key: const ValueKey('align-flutter-map'),
+                    mapController: _mapController,
                     options: MapOptions(
                       initialCenter: overlayCenter,
-                      initialZoom: 19.3,
+                      initialZoom: _initialZoom,
                       maxZoom: 22,
                       onTap: (_, point) {
                         if (boxAdjustMode) {
@@ -360,18 +348,18 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
                         userAgentPackageName: 'id.arahin.campus',
                         maxNativeZoom: 19,
                       ),
-                      if (activeFootprint != null &&
-                          activeFootprint!.polygonLatLng.length >= 3)
-                        PolygonLayer(
-                          polygons: [
+                      PolygonLayer(
+                        polygons: [
+                          if (activeFootprint != null &&
+                              activeFootprint!.polygonLatLng.length >= 3)
                             Polygon(
                               points: activeFootprint!.polygonLatLng,
                               color: const Color(0x14AE3E15),
                               borderColor: p.terracotta,
                               borderStrokeWidth: 2,
                             ),
-                          ],
-                        ),
+                        ],
+                      ),
                       CircleLayer(
                         circles: [
                           CircleMarker(
@@ -386,20 +374,21 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
                       ),
                       OverlayImageLayer(
                         overlayImages: [
-                          RotatedOverlayImage(
-                            topLeftCorner: points[0],
-                            bottomLeftCorner: points[2],
-                            bottomRightCorner: align.at(1, 1),
-                            imageProvider: image,
-                            opacity: .76,
-                          ),
+                          if (!degenerate)
+                            RotatedOverlayImage(
+                              topLeftCorner: points[0],
+                              bottomLeftCorner: points[2],
+                              bottomRightCorner: align.at(1, 1),
+                              imageProvider: image,
+                              opacity: .84,
+                            ),
                         ],
                       ),
                       MarkerLayer(
                         markers: [
-                          // Top-edge indicator showing where top of floor plan points
+                          // Top-edge indicator slightly outside top edge so small plans stay uncovered
                           Marker(
-                            point: align.at(0.5, 0.0),
+                            point: align.at(0.5, -0.14),
                             width: 56,
                             height: 24,
                             child: Container(
@@ -461,6 +450,50 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
                       ),
                     ],
                   ),
+                  if (inverted)
+                    Positioned(
+                      top: 10,
+                      left: 10,
+                      right: 112,
+                      child: Material(
+                        color: p.terracottaSoft,
+                        elevation: 2,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(color: p.terracotta),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.warning_amber_rounded,
+                                size: 18,
+                                color: p.terracotta,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'Sudut terbalik (cermin).',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: p.ink,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: _mirrorFix,
+                                child: const Text('Perbaiki'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   // Fixed map North compass indicator (North is always straight up on OSM)
                   Positioned(
                     top: 10,
@@ -512,18 +545,18 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
                   if (boxAdjustMode) ...[
                     _InlineSlider(
                       label: 'Lebar',
-                      text: '${box.widthM.round()} m',
+                      text: '${safeWidthM.round()} m',
                       min: 4,
                       max: 80,
-                      value: box.widthM.clamp(4, 80),
+                      value: safeWidthM,
                       onChanged: (v) => _applyCenterBox(newWidthM: v),
                     ),
                     _InlineSlider(
                       label: 'Panjang',
-                      text: '${box.lengthM.round()} m',
+                      text: '${safeLengthM.round()} m',
                       min: 4,
                       max: 80,
-                      value: box.lengthM.clamp(4, 80),
+                      value: safeLengthM,
                       onChanged: (v) => _applyCenterBox(newLengthM: v),
                     ),
                     _InlineSlider(
@@ -535,26 +568,38 @@ class _PlanAlignmentPageState extends State<PlanAlignmentPage> {
                       onChanged: (v) => _applyCenterBox(newRotationDeg: v),
                     ),
                   ],
+                  const SizedBox(height: 2),
                   Row(
                     children: [
-                      Icon(Icons.radar_rounded, size: 17, color: p.forest),
+                      Icon(Icons.radar_rounded, size: 16, color: p.forest),
                       const SizedBox(width: 6),
                       Text(
                         'Radius menyatu: ${radiusM.round()} m',
-                        style: Theme.of(context).textTheme.labelLarge,
-                      ),
-                      const Spacer(),
-                      for (final preset in presets)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 4),
-                          child: ChoiceChip(
-                            label: Text('${preset.round()}m'),
-                            visualDensity: VisualDensity.compact,
-                            selected: (radiusM - preset).abs() < 1,
-                            onSelected: (_) => setState(() => radiusM = preset),
-                          ),
+                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                          color: p.ink,
+                          fontWeight: FontWeight.w700,
                         ),
+                      ),
                     ],
+                  ),
+                  const SizedBox(height: 4),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final preset in presets)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text('${preset.round()} m'),
+                              visualDensity: VisualDensity.compact,
+                              selected: (radiusM - preset).abs() < 1,
+                              onSelected: (_) =>
+                                  setState(() => radiusM = preset),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 8),
                   FilledButton.icon(

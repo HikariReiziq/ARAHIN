@@ -14,6 +14,7 @@ import 'campus_map.dart';
 import 'catalog.dart';
 import 'claim_building_page.dart';
 import 'floor_view.dart';
+import 'indoor_routing.dart';
 import 'instruments.dart';
 import 'location.dart';
 import 'management.dart';
@@ -26,6 +27,7 @@ import 'plan_geometry.dart';
 import 'plan_symbols.dart';
 import 'sensor_check.dart';
 import 'settings_page.dart';
+import 'voice_search.dart';
 
 const forest = Color(0xff185640);
 const paper = Color(0xffFAF6F0);
@@ -101,6 +103,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
   List<BuildingPin> presetPins = const [];
   Map<String, CampusBuilding> bundledExtras = const {};
   List<CustomBuildingRecord> customBuildings = const [];
+  Map<String, CampusBuilding> resolvedBuildings = {};
   StreamSubscription<AuthState>? auth;
   bool? managerMode;
   bool modeLoaded = false;
@@ -158,7 +161,138 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
       ];
     });
     _syncLocationTargets();
+    await _refreshAllLocalOverlays();
     _maybeSwitchToNearbyBuilding();
+  }
+
+  /// Dynamically loads floors (bundled + saved local/cloud drafts + metadata
+  /// overrides) for EVERY local/custom/bundled building so adjacent houses
+  /// overlay simultaneously on OSM and appear in AI Voice Search without hardcoding.
+  Future<void> _refreshAllLocalOverlays() async {
+    final ids = <String>{
+      towerId,
+      ...bundledExtras.keys,
+      for (final c in customBuildings) c.id,
+    };
+    final nextMap = <String, CampusBuilding>{};
+    for (final id in ids) {
+      final resolved = await _resolveBuildingFloors(id, fetchCloud: false);
+      if (resolved != null && resolved.floors.isNotEmpty) {
+        nextMap[id] = resolved;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      resolvedBuildings = nextMap;
+      // If the active building was deleted, cleanly switch to another available one.
+      if (!ids.contains(activeId) && catalog?.pins.every((p) => p.id != activeId) != false) {
+        activeId = bundledExtras.keys.firstOrNull ?? towerId;
+        final fallbackBldg = resolvedBuildings[activeId] ?? widget.building;
+        activeBuilding = fallbackBldg;
+        floor = fallbackBldg.floors.first;
+      } else if (nextMap[activeId] case final updatedActive?) {
+        activeBuilding = updatedActive;
+        floor =
+            updatedActive.floors.where((f) => f.number == floor.number).firstOrNull ??
+            (activeId == towerId
+                ? updatedActive.floors.where((f) => f.number == 7).firstOrNull
+                : null) ??
+            updatedActive.floors.first;
+      }
+    });
+  }
+
+  Future<CampusBuilding?> _resolveBuildingFloors(
+    String id, {
+    required bool fetchCloud,
+  }) async {
+    final bundled = _bundledFor(id);
+    final hidden = await PlaceMetadataOverrideStore.hiddenBundledFloors(id);
+    final floors = <int, CampusFloor>{};
+    if (bundled != null) {
+      for (final f in bundled.floors) {
+        if (hidden.contains(f.number)) continue;
+        floors[f.number] = await PlaceMetadataOverrideStore.applyToFloor(id, f);
+      }
+    }
+    if (fetchCloud && widget.client != null) {
+      try {
+        final rows = await widget.client!
+            .from('indoor_plans')
+            .select('floor_number,document')
+            .eq('building_id', id)
+            .order('floor_number');
+        for (final row in rows) {
+          final f = await PlaceMetadataOverrideStore.applyToFloor(
+            id,
+            publishedFloor(row),
+          );
+          floors[f.number] = f;
+        }
+      } catch (_) {}
+    }
+    final drafts = await PlanDraftRepository.listDraftsForBuilding(
+      fetchCloud ? widget.client : null,
+      id,
+    );
+    for (final d in drafts) {
+      try {
+        final f = await PlaceMetadataOverrideStore.applyToFloor(
+          id,
+          publishedFloor(d),
+        );
+        floors[f.number] = f;
+      } catch (_) {}
+    }
+    if (floors.isEmpty) return null;
+    final sorted = floors.values.toList()
+      ..sort((a, b) => a.number.compareTo(b.number));
+    final pin = pinFor(id);
+    return CampusBuilding(
+      name: pin.name,
+      center: pin.center,
+      floors: sorted,
+    );
+  }
+
+  List<MergedFloorOverlay> _buildExtraOverlays() {
+    final out = <MergedFloorOverlay>[];
+    for (final entry in resolvedBuildings.entries) {
+      if (entry.key == activeId) continue;
+      final b = entry.value;
+      final alignedFloor = b.floors
+          .where((f) => f.alignment != null)
+          .firstOrNull;
+      if (alignedFloor != null) {
+        out.add(
+          MergedFloorOverlay(
+            buildingId: entry.key,
+            building: b,
+            floor: alignedFloor,
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  void focusBuilding(String id) {
+    final target = resolvedBuildings[id];
+    if (target == null || target.floors.isEmpty) {
+      unawaited(refreshPublishedFloors(id));
+      return;
+    }
+    setState(() {
+      if (activeId != id) confirmed = null;
+      activeId = id;
+      activeBuilding = target;
+      floor =
+          (id == towerId
+              ? target.floors.where((f) => f.number == 7).firstOrNull
+              : null) ??
+          target.floors.where((f) => f.number == 1).firstOrNull ??
+          target.floors.first;
+    });
   }
 
   void _syncLocationTargets() {
@@ -198,8 +332,14 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
       consider(entry.key, entry.value.center, r + 5.0);
     }
     for (final c in customBuildings) {
-      final r = c.toFootprint()?.radiusM ?? 25.0;
-      consider(c.id, c.center, r + 5.0);
+      final resolved = resolvedBuildings[c.id];
+      final r =
+          resolved?.floors.firstOrNull?.alignment?.radiusM ??
+          c.toFootprint()?.radiusM ??
+          25.0;
+      if (resolved != null && resolved.floors.isNotEmpty) {
+        consider(c.id, c.center, r + 5.0);
+      }
     }
 
     if (nearestId != null && nearestId != activeId) {
@@ -213,63 +353,23 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
 
   Future<void> refreshPublishedFloors([String? targetId]) async {
     final id = targetId ?? activeId;
-    final bundled = _bundledFor(id);
-    final hidden = await PlaceMetadataOverrideStore.hiddenBundledFloors(id);
-    final floors = <int, CampusFloor>{};
-    if (bundled != null) {
-      for (final f in bundled.floors) {
-        if (hidden.contains(f.number)) continue;
-        floors[f.number] = await PlaceMetadataOverrideStore.applyToFloor(id, f);
-      }
+    final resolved = await _resolveBuildingFloors(id, fetchCloud: true);
+    if (!mounted || detail || resolved == null || resolved.floors.isEmpty) {
+      return;
     }
-    final published = <CampusFloor>[];
-    if (widget.client case final client?) {
-      try {
-        final rows = await client
-            .from('indoor_plans')
-            .select('floor_number,document')
-            .eq('building_id', id)
-            .order('floor_number');
-        for (final row in rows) {
-          final f = await PlaceMetadataOverrideStore.applyToFloor(
-            id,
-            publishedFloor(row),
-          );
-          published.add(f);
-          floors[f.number] = f;
-        }
-      } catch (_) {
-        /* Installed floors remain available offline. */
-      }
-    }
-    if (isManager || bundled != null) {
-      final drafts = await PlanLocalDraftStore.listDrafts(id);
-      for (final d in drafts) {
-        try {
-          final f = await PlaceMetadataOverrideStore.applyToFloor(
-            id,
-            publishedFloor(d),
-          );
-          floors[f.number] = f;
-        } catch (_) {}
-      }
-    }
-    if (!mounted || detail || id != activeId || floors.isEmpty) return;
-    final sorted = floors.values.toList()
-      ..sort((a, b) => a.number.compareTo(b.number));
-    final pin = pinFor(id);
     setState(() {
-      activeBuilding = CampusBuilding(
-        name: pin.name,
-        center: pin.center,
-        floors: sorted,
-      );
-      floor =
-          floors[floor.number] ??
-          (id == towerId ? floors[7] : null) ??
-          published.where((f) => f.number == 1).firstOrNull ??
-          published.where((f) => f.number == 0).firstOrNull ??
-          sorted.first;
+      resolvedBuildings[id] = resolved;
+      if (id == activeId) {
+        activeBuilding = resolved;
+        floor =
+            resolved.floors.where((f) => f.number == floor.number).firstOrNull ??
+            (id == towerId
+                ? resolved.floors.where((f) => f.number == 7).firstOrNull
+                : null) ??
+            resolved.floors.where((f) => f.number == 1).firstOrNull ??
+            resolved.floors.where((f) => f.number == 0).firstOrNull ??
+            resolved.floors.first;
+      }
     });
   }
 
@@ -468,8 +568,13 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
             pin: pin,
             client: widget.client,
             bundled: _bundledFor(buildingId),
+            defaultBuilding: widget.building,
             owner: true,
             canPublish: approved,
+            onBuildingChanged: () {
+              unawaited(_loadPresetAndLocalBuildings());
+              unawaited(catalog?.refresh());
+            },
           ),
         ),
       );
@@ -497,7 +602,9 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
   }
 
   /// Opens the interactive manual building picker (outside campus / personal
-  /// house) and leads straight into the strong-proof claim + floor studio flow.
+  /// house) and opens BuildingPlans directly so the user can immediately build
+  /// or apply an AI/architectural floor plan, see it overlay on the map, edit/
+  /// delete the pin, and submit a claim in 1 tap when ready.
   Future<void> claimManualBuildingAt(LatLng initialCenter) async {
     if (detail || widget.client == null) return;
     if (signedInUser(widget.client) == null) {
@@ -512,17 +619,23 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
         builder: (_) => ManualBuildingPickerPage(initialCenter: initialCenter),
       ),
     );
+    OpenedFloor? selected;
     if (record != null && mounted) {
       await CustomBuildingStore.save(record);
       if (mounted) {
-        await Navigator.push<bool>(
+        selected = await Navigator.push<OpenedFloor>(
           context,
           MaterialPageRoute(
-            builder: (_) => ClaimBuildingPage(
-              client: widget.client!,
+            builder: (_) => BuildingPlans(
               pin: record.toPin(),
+              client: widget.client,
               defaultBuilding: widget.building,
-              customRecord: record,
+              owner: true,
+              canPublish: false,
+              onBuildingChanged: () {
+                unawaited(_loadPresetAndLocalBuildings());
+                unawaited(catalog?.refresh());
+              },
             ),
           ),
         );
@@ -534,8 +647,18 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
     await _loadPresetAndLocalBuildings();
     await catalog?.refresh();
     if (record != null) {
-      activeId = record.id;
-      await refreshPublishedFloors(record.id);
+      final stillExists = customBuildings.any((c) => c.id == record.id);
+      if (stillExists) {
+        final loaded = resolvedBuildings[record.id];
+        if (loaded != null && loaded.floors.isNotEmpty) {
+          focusBuilding(record.id);
+        } else {
+          await refreshPublishedFloors(record.id);
+        }
+      }
+    }
+    if (selected != null && record != null) {
+      await showSelected(record.id, selected);
     }
   }
 
@@ -613,13 +736,19 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
           pin: pin,
           client: widget.client,
           bundled: _bundledFor(pin.id),
+          defaultBuilding: widget.building,
           owner: isManager,
+          onBuildingChanged: () {
+            unawaited(_loadPresetAndLocalBuildings());
+            unawaited(catalog?.refresh());
+          },
         ),
       ),
     );
     if (!mounted) return;
     detail = false;
     sync();
+    await _loadPresetAndLocalBuildings();
     if (selected != null) await showSelected(pin.id, selected);
   }
 
@@ -629,6 +758,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
       activeId = id;
       activeBuilding = selection.building;
       floor = selection.floor;
+      resolvedBuildings[id] = selection.building;
       tab = 0;
     });
     await openFloor();
@@ -637,6 +767,8 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
   Future<void> openFloor([
     Place? initial,
     bool openDirection = false,
+    IndoorStop? initialOriginStop,
+    IndoorStop? initialDestinationStop,
   ]) async {
     if (!mounted || detail) return;
     location.gate.markOpened();
@@ -666,6 +798,8 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
           buildingId: activeId,
           canEditPlaces: isManager,
           initialPlace: initial,
+          initialOriginStop: initialOriginStop,
+          initialDestinationStop: initialDestinationStop,
           openDirectionOnStart: openDirection,
           confirmed: confirmed,
           sensors: sensors,
@@ -680,12 +814,14 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
               for (final f in activeBuilding.floors)
                 f.number == updated.number ? updated : f,
             ];
+            final updatedBldg = CampusBuilding(
+              name: activeBuilding.name,
+              center: activeBuilding.center,
+              floors: nextFloors,
+            );
             setState(() {
-              activeBuilding = CampusBuilding(
-                name: activeBuilding.name,
-                center: activeBuilding.center,
-                floors: nextFloors,
-              );
+              activeBuilding = updatedBldg;
+              resolvedBuildings[activeId] = updatedBldg;
               floor = updated;
             });
           },
@@ -695,6 +831,55 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
     if (!mounted) return;
     detail = false;
     sync();
+  }
+
+  Future<void> openVoiceSearch() async {
+    if (!mounted || detail) return;
+    await _refreshAllLocalOverlays();
+    if (!mounted) return;
+    final allBuildings = <String, CampusBuilding>{
+      towerId: widget.building,
+      ...bundledExtras,
+      ...resolvedBuildings,
+      activeId: activeBuilding,
+    };
+    final voiceCatalog = ArahinVoiceSearchService.buildCatalog(allBuildings);
+    final service = ArahinVoiceSearchService(client: widget.client);
+    await VoiceSearchSheet.show(
+      context,
+      service: service,
+      catalog: voiceCatalog,
+      activeBuildingId: activeId,
+      confirmed: confirmed,
+      gpsFix: location.fresh ? location.last : null,
+      onNavigate: (dest, origin) {
+        setState(() {
+          if (activeId != dest.buildingId) confirmed = null;
+          activeId = dest.buildingId;
+          activeBuilding = dest.building;
+          floor = dest.floor;
+          tab = 0;
+        });
+        unawaited(
+          openFloor(
+            null,
+            false,
+            origin?.toStop(),
+            dest.toStop(),
+          ),
+        );
+      },
+      onInspectRoom: (dest) {
+        setState(() {
+          if (activeId != dest.buildingId) confirmed = null;
+          activeId = dest.buildingId;
+          activeBuilding = dest.building;
+          floor = dest.floor;
+          tab = 0;
+        });
+        unawaited(openFloor(dest.place));
+      },
+    );
   }
 
   Future<void> editActiveMergedFloor() async {
@@ -802,9 +987,10 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
     final matchingPlaces = <(String, CampusBuilding, CampusFloor, Place)>[];
     if (query.isNotEmpty) {
       final searchedBuildings = <String, CampusBuilding>{
-        activeId: activeBuilding,
         towerId: widget.building,
         ...bundledExtras,
+        ...resolvedBuildings,
+        activeId: activeBuilding,
       };
       for (final entry in searchedBuildings.entries) {
         for (final f in entry.value.floors) {
@@ -823,9 +1009,14 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
       children: [
         TextField(
           onChanged: (v) => setState(() => query = v.trim().toLowerCase()),
-          decoration: const InputDecoration(
-            prefixIcon: Icon(Icons.search_rounded),
+          decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.search_rounded),
             hintText: 'Cari bangunan atau ruang (mis. 601, 704, Dapur)',
+            suffixIcon: IconButton(
+              tooltip: 'Cari ruang dengan suara AI',
+              icon: Icon(Icons.mic_rounded, color: pal.terracotta),
+              onPressed: openVoiceSearch,
+            ),
           ),
         ),
         if (confirmed case final c?) ...[
@@ -984,6 +1175,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
           catalog: catalog,
           presetPins: presetPins,
           localBuildingIds: localBuildingIds,
+          extraOverlays: _buildExtraOverlays(),
           manage: isManager && signedInUser(widget.client) != null
               ? manageBuilding
               : null,
@@ -991,6 +1183,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
               isManager && signedInUser(widget.client) != null
               ? claimManualBuildingAt
               : null,
+          onFocusBuilding: focusBuilding,
           building: activeBuilding,
           floor: floor,
           sensors: sensors,
@@ -1006,6 +1199,7 @@ class _CampusShellState extends State<CampusShell> with WidgetsBindingObserver {
             setState(() => tab = directoryTabIndex);
             sync();
           },
+          onOpenVoiceSearch: openVoiceSearch,
           onOpenSensors: openSensors,
         ),
         (true, 1) => MyBuildingsPage(

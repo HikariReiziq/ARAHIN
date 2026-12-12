@@ -59,6 +59,7 @@ class _ClaimBuildingPageState extends State<ClaimBuildingPage> {
   UserVerificationProfile profile = const UserVerificationProfile();
   Uint8List? proofBytes;
   late PlanDraftBundle? pendingDraft = widget.initialDraft;
+  List<Json> savedDrafts = const [];
   bool loadingProfile = true;
   bool busy = false;
   String? message;
@@ -87,10 +88,15 @@ class _ClaimBuildingPageState extends State<ClaimBuildingPage> {
     if (uid != null) {
       profile = await UserProfileRepository.load(widget.client, uid);
     }
+    final allDrafts = await PlanDraftRepository.listAllUserDrafts(widget.client);
+    savedDrafts = allDrafts;
     if (pendingDraft == null) {
-      final drafts = await PlanLocalDraftStore.listDrafts(widget.pin.id);
-      if (drafts.isNotEmpty) {
-        final latest = drafts.last;
+      final forThisBuilding = await PlanDraftRepository.listDraftsForBuilding(
+        widget.client,
+        widget.pin.id,
+      );
+      if (forThisBuilding.isNotEmpty) {
+        final latest = forThisBuilding.last;
         final doc = latest['document'];
         if (doc is Json && doc['preview'] is String) {
           pendingDraft = PlanDraftBundle(
@@ -188,38 +194,190 @@ class _ClaimBuildingPageState extends State<ClaimBuildingPage> {
   }
 
   Future<void> _prepareInitialFloor() async {
-    final action = await PlanIntroSheet.showIfNeeded(
-      context,
-      buildingName: widget.pin.name,
-      footprint: initialFootprint,
-    );
-    if (!mounted || action == null) return;
+    final existing = pendingDraft;
+    var openRecommend = false;
+    if (existing == null) {
+      final action = await PlanIntroSheet.showIfNeeded(
+        context,
+        buildingName: widget.pin.name,
+        footprint: initialFootprint,
+      );
+      if (!mounted || action == null) return;
+      openRecommend = action == FloorIntroAction.templateOrAi;
+    }
     final draft = await Navigator.push<PlanDraftBundle>(
       context,
       MaterialPageRoute(
         builder: (_) => PlanEditor(
           client: widget.client,
           pin: widget.pin,
+          row: existing == null
+              ? null
+              : {
+                  'building_id': widget.pin.id,
+                  'floor_number': existing.floorNumber,
+                  'name': existing.name,
+                  'document': existing.document,
+                  'local_draft': true,
+                },
           draftMode: true,
           canPublish: false,
           initialFootprint: initialFootprint,
-          openRecommendOnStart: action == FloorIntroAction.templateOrAi,
+          openRecommendOnStart: openRecommend,
         ),
       ),
     );
     if (draft != null && mounted) {
-      await PlanLocalDraftStore.saveDraft(
+      await PlanDraftRepository.saveDraft(
+        client: widget.client,
         buildingId: widget.pin.id,
+        buildingName: widget.pin.name,
         floorNumber: draft.floorNumber,
         name: draft.name,
         document: draft.document,
       );
+      final refreshed = await PlanDraftRepository.listAllUserDrafts(
+        widget.client,
+      );
+      if (!mounted) return;
       setState(() {
         pendingDraft = draft;
+        savedDrafts = refreshed;
         message =
-            'Denah awal Lantai ${draft.floorNumber} (${draft.name}) siap dilampirkan.';
+            'Denah awal Lantai ${draft.floorNumber} (${draft.name}) tersimpan dan siap dilampirkan.';
       });
     }
+  }
+
+  Future<void> _pickExistingDraft() async {
+    final refreshed = await PlanDraftRepository.listAllUserDrafts(
+      widget.client,
+    );
+    if (!mounted) return;
+    setState(() => savedDrafts = refreshed);
+    if (refreshed.isEmpty) {
+      setState(
+        () => message =
+            'Belum ada draf denah tersimpan. Buat denah pertama Anda lewat Studio.',
+      );
+      return;
+    }
+    final p = ArahinPalette.of(context);
+    final chosen = await showModalBottomSheet<Json>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: p.cardSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 22),
+          children: [
+            Text(
+              'Pilih dari draf denah tersimpan',
+              style: Theme.of(ctx).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Langsung lampirkan denah yang sudah Anda buat tanpa perlu mengunduh atau mengunggah ulang file PNG.',
+              style: Theme.of(ctx).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            for (final d in refreshed)
+              Builder(
+                builder: (_) {
+                  final doc = d['document'];
+                  final previewStr =
+                      doc is Json && doc['preview'] is String
+                          ? doc['preview'] as String
+                          : null;
+                  final bName = (d['building_name'] as String?)?.trim();
+                  final isSameBuilding = d['building_id'] == widget.pin.id;
+                  final isCloud = d['cloud_draft'] == true;
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      leading: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: previewStr != null
+                            ? Image.memory(
+                                base64Decode(previewStr),
+                                width: 54,
+                                height: 46,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => Container(
+                                  width: 54,
+                                  height: 46,
+                                  color: p.forestSoft,
+                                  child: Icon(
+                                    Icons.layers_outlined,
+                                    color: p.forest,
+                                  ),
+                                ),
+                              )
+                            : Container(
+                                width: 54,
+                                height: 46,
+                                color: p.forestSoft,
+                                child: Icon(
+                                  Icons.layers_outlined,
+                                  color: p.forest,
+                                ),
+                              ),
+                      ),
+                      title: Text(
+                        (d['name'] as String?) ??
+                            'Lantai ${d['floor_number']}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        '${bName != null && bName.isNotEmpty ? "$bName · " : ""}Lantai ${d['floor_number']} · ${isCloud ? "Database" : "Perangkat"}${isSameBuilding ? " · Bangunan ini" : ""}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: const Icon(Icons.check_circle_outline_rounded),
+                      onTap: () => Navigator.pop(ctx, d),
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    final rawDoc = chosen['document'];
+    if (rawDoc is! Json) return;
+    final adaptedDoc = Map<String, dynamic>.from(rawDoc);
+    // If reused from another building draft and current pin has a footprint box,
+    // keep the current building's map alignment box so overlay matches this pin.
+    if (chosen['building_id'] != widget.pin.id &&
+        initialFootprint != null &&
+        adaptedDoc['alignment'] == null) {
+      adaptedDoc['alignment'] = initialFootprint!.toAlignmentJson();
+    }
+    final bundle = PlanDraftBundle(
+      floorNumber: (chosen['floor_number'] as num?)?.toInt() ?? 1,
+      name: (chosen['name'] as String?) ?? '${widget.pin.name} · Lantai 1',
+      document: adaptedDoc,
+    );
+    await PlanDraftRepository.saveDraft(
+      client: widget.client,
+      buildingId: widget.pin.id,
+      buildingName: widget.pin.name,
+      floorNumber: bundle.floorNumber,
+      name: bundle.name,
+      document: bundle.document,
+    );
+    if (!mounted) return;
+    setState(() {
+      pendingDraft = bundle;
+      message =
+          'Draf "${bundle.name}" (Lantai ${bundle.floorNumber}) langsung dilampirkan ke klaim ini.';
+    });
   }
 
   Future<void> _saveLocalOnly() async {
@@ -238,8 +396,10 @@ class _ClaimBuildingPageState extends State<ClaimBuildingPage> {
         );
     await CustomBuildingStore.save(rec);
     if (pendingDraft != null) {
-      await PlanLocalDraftStore.saveDraft(
+      await PlanDraftRepository.saveDraft(
+        client: widget.client,
         buildingId: rec.id,
+        buildingName: rec.name,
         floorNumber: pendingDraft!.floorNumber,
         name: pendingDraft!.name,
         document: pendingDraft!.document,
@@ -387,7 +547,11 @@ class _ClaimBuildingPageState extends State<ClaimBuildingPage> {
         }
       }
 
-      await PlanLocalDraftStore.deleteDraft(widget.pin.id, draft.floorNumber);
+      await PlanDraftRepository.deleteDraft(
+        client: widget.client,
+        buildingId: widget.pin.id,
+        floorNumber: draft.floorNumber,
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -640,13 +804,23 @@ class _ClaimBuildingPageState extends State<ClaimBuildingPage> {
                 ),
                 const SizedBox(height: 10),
               ],
+              if (savedDrafts.isNotEmpty) ...[
+                FilledButton.tonalIcon(
+                  onPressed: busy ? null : _pickExistingDraft,
+                  icon: const Icon(Icons.folder_open_rounded),
+                  label: Text(
+                    'Pilih dari draf tersimpan (${savedDrafts.length})',
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
               OutlinedButton.icon(
                 onPressed: busy ? null : _prepareInitialFloor,
                 icon: const Icon(Icons.architecture_rounded),
                 label: Text(
                   pendingDraft == null
-                      ? 'Buat atau unggah denah awal'
-                      : 'Ubah denah awal',
+                      ? 'Buat denah baru di Studio'
+                      : 'Edit denah ini di Studio',
                 ),
               ),
             ],

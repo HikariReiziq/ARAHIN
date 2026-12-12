@@ -5,10 +5,13 @@ import 'brand.dart';
 import 'building_footprint.dart';
 import 'campus.dart';
 import 'catalog.dart';
+import 'claim_building_page.dart';
+import 'manual_building_picker.dart';
 import 'plan_drafts.dart';
 import 'plan_editor.dart';
 import 'plan_geometry.dart';
 import 'plan_intro_sheet.dart';
+import 'superadmin_review.dart';
 import 'survey.dart';
 
 class BuildingPlans extends StatefulWidget {
@@ -17,16 +20,20 @@ class BuildingPlans extends StatefulWidget {
     required this.pin,
     required this.client,
     this.bundled,
+    this.defaultBuilding,
     this.owner = false,
     this.canPublish,
+    this.onBuildingChanged,
   });
   final BuildingPin pin;
   final SupabaseClient? client;
   final CampusBuilding? bundled;
+  final CampusBuilding? defaultBuilding;
   final bool owner;
 
   /// When null, defaults to `owner && client != null`.
   final bool? canPublish;
+  final VoidCallback? onBuildingChanged;
   @override
   State<BuildingPlans> createState() => _BuildingPlansState();
 }
@@ -34,6 +41,7 @@ class BuildingPlans extends StatefulWidget {
 typedef OpenedFloor = ({CampusBuilding building, CampusFloor floor});
 
 class _BuildingPlansState extends State<BuildingPlans> {
+  late BuildingPin currentPin = widget.pin;
   late Future<({List<Json> cloud, List<Json> drafts, Set<int> hiddenBundled})>
   data = load();
   bool busy = false;
@@ -42,10 +50,13 @@ class _BuildingPlansState extends State<BuildingPlans> {
       (widget.canPublish ?? (widget.owner && widget.client != null)) &&
       widget.client != null;
 
+  bool get _canDeleteBuilding =>
+      widget.owner && currentPin.id != towerId && !_canPublishLive;
+
   BuildingFootprint? get _buildingFootprint {
-    if (widget.pin.footprintJson != null) {
+    if (currentPin.footprintJson != null) {
       return BuildingFootprint.fromDocumentMeta({
-        'alignment': widget.pin.footprintJson,
+        'alignment': currentPin.footprintJson,
       });
     }
     final firstAlign = widget.bundled?.floors.firstOrNull?.alignment;
@@ -56,10 +67,13 @@ class _BuildingPlansState extends State<BuildingPlans> {
   Future<({List<Json> cloud, List<Json> drafts, Set<int> hiddenBundled})>
   load() async {
     final drafts = widget.owner
-        ? await PlanLocalDraftStore.listDrafts(widget.pin.id)
+        ? await PlanDraftRepository.listDraftsForBuilding(
+            widget.client,
+            currentPin.id,
+          )
         : <Json>[];
     final hidden = await PlaceMetadataOverrideStore.hiddenBundledFloors(
-      widget.pin.id,
+      currentPin.id,
     );
     var cloud = <Json>[];
     try {
@@ -67,7 +81,7 @@ class _BuildingPlansState extends State<BuildingPlans> {
           await widget.client
               ?.from('indoor_plans')
               .select('floor_number,name,revision')
-              .eq('building_id', widget.pin.id)
+              .eq('building_id', currentPin.id)
               .order('floor_number') ??
           <Json>[];
     } catch (_) {
@@ -94,6 +108,156 @@ class _BuildingPlansState extends State<BuildingPlans> {
     }
   }
 
+  Future<void> _editBuildingInfo() async {
+    final fp = _buildingFootprint;
+    final existing = CustomBuildingRecord(
+      id: currentPin.id,
+      name: currentPin.name,
+      category: currentPin.category,
+      address: currentPin.address,
+      center: currentPin.center,
+      alignmentJson:
+          currentPin.footprintJson ?? fp?.toAlignmentJson() ?? const {},
+    );
+    final updated = await Navigator.push<CustomBuildingRecord>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ManualBuildingPickerPage(
+          initialCenter: currentPin.center,
+          existing: existing,
+        ),
+      ),
+    );
+    if (updated == null || !mounted) return;
+    await action(() async {
+      await CustomBuildingStore.save(updated);
+      if (widget.client != null) {
+        try {
+          await widget.client!.rpc<void>(
+            'arahin_update_building_info',
+            params: {
+              'target_id': updated.id,
+              'target_name': updated.name,
+              'target_category': updated.category,
+              'target_address': updated.address,
+              'target_lat': updated.center.latitude,
+              'target_lon': updated.center.longitude,
+              'target_footprint': updated.alignmentJson.isEmpty
+                  ? null
+                  : updated.alignmentJson,
+            },
+          );
+        } catch (_) {}
+      }
+      widget.onBuildingChanged?.call();
+      if (mounted) {
+        setState(() {
+          currentPin = updated.toPin();
+          data = load();
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Info "${updated.name}" diperbarui.')),
+        );
+      }
+    });
+  }
+
+  Future<void> _deleteBuilding() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Hapus bangunan "${currentPin.name}"?'),
+        content: const Text(
+          'Pin bangunan, kotak peta, serta seluruh draf lantai terkait akan dihapus dari perangkat dan daftar klaim tertunda.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    await action(() async {
+      if (widget.client != null) {
+        try {
+          await widget.client!.rpc<void>(
+            'arahin_cancel_my_claim',
+            params: {'target_building': currentPin.id},
+          );
+        } catch (_) {}
+      }
+      await CustomBuildingStore.delete(currentPin.id);
+      await PlanDraftRepository.deleteAllForBuilding(
+        client: widget.client,
+        buildingId: currentPin.id,
+      );
+      widget.onBuildingChanged?.call();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Bangunan "${currentPin.name}" dihapus.')),
+        );
+        Navigator.pop(context);
+      }
+    });
+  }
+
+  Future<void> _openClaimWithDraft(List<Json> drafts) async {
+    final client = widget.client;
+    if (client == null) return;
+    PlanDraftBundle? bundle;
+    if (drafts.isNotEmpty) {
+      final latest = drafts.last;
+      final doc = latest['document'];
+      if (doc is Json) {
+        bundle = PlanDraftBundle(
+          floorNumber: (latest['floor_number'] as num?)?.toInt() ?? 1,
+          name: (latest['name'] as String?) ?? '${currentPin.name} · Lantai 1',
+          document: doc,
+        );
+      }
+    }
+    final customRec = CustomBuildingRecord(
+      id: currentPin.id,
+      name: currentPin.name,
+      category: currentPin.category,
+      address: currentPin.address,
+      center: currentPin.center,
+      alignmentJson:
+          currentPin.footprintJson ??
+          _buildingFootprint?.toAlignmentJson() ??
+          const {},
+    );
+    final submitted = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ClaimBuildingPage(
+          client: client,
+          pin: currentPin,
+          defaultBuilding:
+              widget.defaultBuilding ??
+              widget.bundled ??
+              CampusBuilding(
+                name: currentPin.name,
+                center: currentPin.center,
+                floors: const [],
+              ),
+          customRecord: customRec,
+          initialDraft: bundle,
+        ),
+      ),
+    );
+    if (submitted == true && mounted) {
+      widget.onBuildingChanged?.call();
+      setState(() => data = load());
+    }
+  }
+
   Future<void> editFloor({
     Json? cloudMeta,
     Json? localDraft,
@@ -105,7 +269,7 @@ class _BuildingPlansState extends State<BuildingPlans> {
     if (isNewFloor) {
       final introChoice = await PlanIntroSheet.showIfNeeded(
         context,
-        buildingName: widget.pin.name,
+        buildingName: currentPin.name,
         footprint: _buildingFootprint,
       );
       if (!mounted || introChoice == null) return;
@@ -117,18 +281,18 @@ class _BuildingPlansState extends State<BuildingPlans> {
       row = await widget.client!
           .from('indoor_plans')
           .select()
-          .eq('building_id', widget.pin.id)
+          .eq('building_id', currentPin.id)
           .eq('floor_number', cloudMeta['floor_number'])
           .single();
     }
     if (row == null && implementedFloor != null) {
       final withOverrides = await PlaceMetadataOverrideStore.applyToFloor(
-        widget.pin.id,
+        currentPin.id,
         implementedFloor,
       );
       row = await PlanLocalDraftStore.rowFromImplementedFloor(
-        buildingId: widget.pin.id,
-        buildingName: widget.pin.name,
+        buildingId: currentPin.id,
+        buildingName: currentPin.name,
         floor: withOverrides,
       );
     }
@@ -138,7 +302,7 @@ class _BuildingPlansState extends State<BuildingPlans> {
       MaterialPageRoute(
         builder: (_) => PlanEditor(
           client: widget.client,
-          pin: widget.pin,
+          pin: currentPin,
           row: row,
           canPublish: _canPublishLive,
           initialFootprint: _buildingFootprint,
@@ -146,7 +310,10 @@ class _BuildingPlansState extends State<BuildingPlans> {
         ),
       ),
     );
-    if (ok == true && mounted) setState(() => data = load());
+    if (ok == true && mounted) {
+      widget.onBuildingChanged?.call();
+      setState(() => data = load());
+    }
   }
 
   Future<void> deleteFloor({
@@ -182,21 +349,26 @@ class _BuildingPlansState extends State<BuildingPlans> {
 
     await action(() async {
       if (hasDraft) {
-        await PlanLocalDraftStore.deleteDraft(widget.pin.id, floorNumber);
+        await PlanDraftRepository.deleteDraft(
+          client: widget.client,
+          buildingId: currentPin.id,
+          floorNumber: floorNumber,
+        );
       }
       if (hasCloud && _canPublishLive && widget.client != null) {
         await widget.client!
             .from('indoor_plans')
             .delete()
-            .eq('building_id', widget.pin.id)
+            .eq('building_id', currentPin.id)
             .eq('floor_number', floorNumber);
       }
       if (hasBundled && !hasDraft && !hasCloud) {
         await PlaceMetadataOverrideStore.hideBundledFloor(
-          widget.pin.id,
+          currentPin.id,
           floorNumber,
         );
       }
+      widget.onBuildingChanged?.call();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Denah Lantai $floorNumber dihapus.')),
@@ -217,7 +389,7 @@ class _BuildingPlansState extends State<BuildingPlans> {
     for (final f in widget.bundled?.floors ?? <CampusFloor>[]) {
       if (hiddenBundled.contains(f.number)) continue;
       floors[f.number] = await PlaceMetadataOverrideStore.applyToFloor(
-        widget.pin.id,
+        currentPin.id,
         f,
       );
     }
@@ -225,11 +397,11 @@ class _BuildingPlansState extends State<BuildingPlans> {
       final result = await widget.client!
           .from('indoor_plans')
           .select('floor_number,document')
-          .eq('building_id', widget.pin.id)
+          .eq('building_id', currentPin.id)
           .order('floor_number');
       for (final row in result) {
         final f = await PlaceMetadataOverrideStore.applyToFloor(
-          widget.pin.id,
+          currentPin.id,
           publishedFloor(row),
         );
         floors[f.number] = f;
@@ -239,7 +411,7 @@ class _BuildingPlansState extends State<BuildingPlans> {
       for (final draft in drafts) {
         try {
           final f = await PlaceMetadataOverrideStore.applyToFloor(
-            widget.pin.id,
+            currentPin.id,
             publishedFloor(draft),
           );
           floors[f.number] = f;
@@ -250,8 +422,8 @@ class _BuildingPlansState extends State<BuildingPlans> {
     final all = floors.values.toList()
       ..sort((a, b) => a.number.compareTo(b.number));
     final building = CampusBuilding(
-      name: widget.pin.name,
-      center: widget.pin.center,
+      name: currentPin.name,
+      center: currentPin.center,
       floors: all,
     );
     if (survey) {
@@ -262,7 +434,7 @@ class _BuildingPlansState extends State<BuildingPlans> {
           MaterialPageRoute(
             builder: (_) => SurveyPage(
               building: building,
-              buildingId: widget.pin.id,
+              buildingId: currentPin.id,
               userId: id,
             ),
           ),
@@ -276,9 +448,26 @@ class _BuildingPlansState extends State<BuildingPlans> {
   @override
   Widget build(BuildContext context) {
     final p = ArahinPalette.of(context);
+    final fp = _buildingFootprint;
     return Scaffold(
       backgroundColor: p.warmPaper,
-      appBar: AppBar(title: Text(widget.pin.name)),
+      appBar: AppBar(
+        title: Text(currentPin.name),
+        actions: [
+          if (widget.owner)
+            IconButton(
+              tooltip: 'Ubah nama, titik, & kotak peta',
+              icon: Icon(Icons.edit_location_alt_outlined, color: p.forest),
+              onPressed: busy ? null : _editBuildingInfo,
+            ),
+          if (_canDeleteBuilding)
+            IconButton(
+              tooltip: 'Hapus bangunan',
+              icon: Icon(Icons.delete_outline_rounded, color: p.terracotta),
+              onPressed: busy ? null : _deleteBuilding,
+            ),
+        ],
+      ),
       body:
           FutureBuilder<
             ({List<Json> cloud, List<Json> drafts, Set<int> hiddenBundled})
@@ -307,6 +496,56 @@ class _BuildingPlansState extends State<BuildingPlans> {
               return ListView(
                 padding: const EdgeInsets.all(18),
                 children: [
+                  if (widget.owner) ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(
+                        color: p.cardSurface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Row(
+                        children: [
+                          ArahinIconBadge(
+                            icon: currentPin.category == 'house'
+                                ? Icons.home_rounded
+                                : Icons.apartment_rounded,
+                            background: p.forestSoft,
+                            foreground: p.forest,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  buildingCategoryLabel(currentPin.category),
+                                  style: Theme.of(context).textTheme.titleSmall
+                                      ?.copyWith(
+                                        color: p.ink,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                ),
+                                Text(
+                                  fp != null
+                                      ? 'Kotak peta ${fp.widthM.round()} m x ${fp.lengthM.round()} m${currentPin.address.isEmpty ? "" : " · ${currentPin.address}"}'
+                                      : currentPin.address.isEmpty
+                                      ? 'Ketuk tombol ubah untuk mengatur nama atau titik pin'
+                                      : currentPin.address,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: busy ? null : _editBuildingInfo,
+                            child: const Text('Ubah'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   Text(
                     'Denah per lantai',
                     style: Theme.of(context).textTheme.headlineMedium,
@@ -338,7 +577,7 @@ class _BuildingPlansState extends State<BuildingPlans> {
                         title: Text('Lantai $n'),
                         subtitle: Text(
                           byDraft[n] != null
-                              ? '${byDraft[n]!['name']} · Draf lokal'
+                              ? '${byDraft[n]!['name']} · ${byDraft[n]!['cloud_draft'] == true ? "Tersimpan di database" : "Draf perangkat"}'
                               : byCloud[n]?['name'] as String? ??
                                     'Denah siap dibuka${widget.owner ? " · siap diedit" : ""}',
                         ),
@@ -400,7 +639,7 @@ class _BuildingPlansState extends State<BuildingPlans> {
                           : () async {
                               for (final h in hidden) {
                                 await PlaceMetadataOverrideStore.unhideBundledFloor(
-                                  widget.pin.id,
+                                  currentPin.id,
                                   h,
                                 );
                               }
@@ -423,6 +662,20 @@ class _BuildingPlansState extends State<BuildingPlans> {
                       ),
                       onPressed: busy ? null : () => action(() => editFloor()),
                     ),
+                    if (!_canPublishLive && widget.client != null) ...[
+                      const SizedBox(height: 8),
+                      FilledButton.tonalIcon(
+                        icon: const Icon(Icons.verified_user_outlined),
+                        label: Text(
+                          drafts.isEmpty
+                              ? 'Ajukan klaim bangunan ini'
+                              : 'Ajukan klaim dengan draf ini',
+                        ),
+                        onPressed: busy
+                            ? null
+                            : () => _openClaimWithDraft(drafts),
+                      ),
+                    ],
                     if (numbers.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       OutlinedButton.icon(

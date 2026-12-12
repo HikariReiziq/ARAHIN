@@ -49,6 +49,8 @@ class FloorPage extends StatefulWidget {
     this.buildingId,
     this.canEditPlaces = false,
     this.initialPlace,
+    this.initialOriginStop,
+    this.initialDestinationStop,
     this.openDirectionOnStart = false,
     required this.onConfirm,
     required this.onFloor,
@@ -62,6 +64,8 @@ class FloorPage extends StatefulWidget {
   final String? buildingId;
   final bool canEditPlaces;
   final Place? initialPlace;
+  final IndoorStop? initialOriginStop;
+  final IndoorStop? initialDestinationStop;
   final bool openDirectionOnStart;
   final ConfirmedPlace? confirmed;
   final ValueChanged<ConfirmedPlace> onConfirm;
@@ -108,7 +112,31 @@ class _FloorPageState extends State<FloorPage> {
     widget.sensors.addListener(_onSensorOrLocationUpdate);
     widget.location.addListener(_onSensorOrLocationUpdate);
     final p = widget.initialPlace;
-    if (p != null) {
+    final initDest = widget.initialDestinationStop;
+    if (initDest != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final resolvedOrigin = widget.initialOriginStop ?? _confirmedStop();
+        if (resolvedOrigin != null &&
+            (resolvedOrigin.id != initDest.id ||
+                resolvedOrigin.floorNumber != initDest.floorNumber)) {
+          final route = IndoorRouter.findRoute(
+            building: building,
+            origin: resolvedOrigin,
+            destination: initDest,
+            preferLift: preferLift,
+          );
+          if (route != null) {
+            _startNavigation(route);
+            return;
+          }
+        }
+        openRoutePicker(
+          initialOrigin: resolvedOrigin,
+          initialDestination: initDest,
+        );
+      });
+    } else if (p != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) select(p);
       });

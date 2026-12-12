@@ -349,13 +349,10 @@ class _MyBuildingsPageState extends State<MyBuildingsPage> {
         } catch (_) {}
       }
       await CustomBuildingStore.delete(item.pin.id);
-      final drafts = await PlanLocalDraftStore.listDrafts(item.pin.id);
-      for (final d in drafts) {
-        final floorNum = d['floor_number'];
-        if (floorNum is int) {
-          await PlanLocalDraftStore.deleteDraft(item.pin.id, floorNum);
-        }
-      }
+      await PlanDraftRepository.deleteAllForBuilding(
+        client: widget.client,
+        buildingId: item.pin.id,
+      );
       widget.onChanged();
       if (mounted) {
         setState(() => notice = '${item.pin.name} telah dihapus dari daftar.');
@@ -379,8 +376,10 @@ class _MyBuildingsPageState extends State<MyBuildingsPage> {
           pin: item.pin,
           client: widget.client,
           bundled: bundled,
+          defaultBuilding: widget.defaultBuilding,
           owner: true,
           canPublish: item.status == 'approved',
+          onBuildingChanged: widget.onChanged,
         ),
       ),
     );

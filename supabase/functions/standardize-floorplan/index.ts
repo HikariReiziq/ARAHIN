@@ -255,6 +255,9 @@ Deno.serve(async (req) => {
     floorNumber?: number;
     templateId?: string;
     footprint?: Record<string, unknown>;
+    query?: string;
+    context?: Record<string, unknown>;
+    catalog?: Array<Record<string, unknown>>;
   };
   try {
     payload = await req.json();
@@ -266,7 +269,26 @@ Deno.serve(async (req) => {
   let geminiBody: Record<string, unknown>;
   let estTokens = 1600;
 
-  if (mode === 'recommend') {
+  if (mode === 'voice_search') {
+    const q = (payload.query ?? '').trim();
+    if (!q) {
+      return jsonResponse({ error: 'Query pencarian kosong' }, 400);
+    }
+    const catalog = Array.isArray(payload.catalog) ? payload.catalog.slice(0, 160) : [];
+    estTokens = 1200;
+    const voicePrompt =
+      'Kamu adalah asisten pencarian ruangan dalam gedung aplikasi ARAHIN. ' +
+      'Cocokkan permintaan suara pengguna dengan data ruangan NYATA pada katalog JSON (perhatikan nama `n`, id `id`, kategori `k`, bangunan `bn`, dan deskripsi `d`). ' +
+      'JANGAN mengarang ID ruang atau gedung di luar katalog. ' +
+      `Konteks pengguna: ${JSON.stringify(payload.context ?? {})}. ` +
+      `Permintaan pengguna: ${JSON.stringify(q)}. ` +
+      `Katalog ruang nyata: ${JSON.stringify(catalog)}. ` +
+      'Kembalikan HANYA JSON valid: {"matched": boolean, "destinationBuildingId": string?, "destinationFloorNumber": integer?, "destinationPlaceId": string?, "originBuildingId": string?, "originFloorNumber": integer?, "originPlaceId": string?, "answerText": string, "alternatives": [{"buildingId": string, "floorNumber": integer, "placeId": string}]}.';
+    geminiBody = {
+      contents: [{ role: 'user', parts: [{ text: voicePrompt }] }],
+      generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+    };
+  } else if (mode === 'recommend') {
     geminiBody = {
       contents: [{ role: 'user', parts: [{ text: buildRecommendPrompt(payload) }] }],
       generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
@@ -317,6 +339,25 @@ Deno.serve(async (req) => {
 
   try {
     const parsed = JSON.parse(stripped);
+    if (mode === 'voice_search') {
+      return jsonResponse({
+        matched: parsed.matched === true,
+        destinationBuildingId:
+          typeof parsed.destinationBuildingId === 'string' ? parsed.destinationBuildingId : null,
+        destinationFloorNumber:
+          typeof parsed.destinationFloorNumber === 'number' ? parsed.destinationFloorNumber : null,
+        destinationPlaceId:
+          typeof parsed.destinationPlaceId === 'string' ? parsed.destinationPlaceId : null,
+        originBuildingId:
+          typeof parsed.originBuildingId === 'string' ? parsed.originBuildingId : null,
+        originFloorNumber:
+          typeof parsed.originFloorNumber === 'number' ? parsed.originFloorNumber : null,
+        originPlaceId:
+          typeof parsed.originPlaceId === 'string' ? parsed.originPlaceId : null,
+        answerText: typeof parsed.answerText === 'string' ? parsed.answerText : '',
+        alternatives: Array.isArray(parsed.alternatives) ? parsed.alternatives : [],
+      });
+    }
     return jsonResponse({
       floorName: typeof parsed.floorName === 'string' ? parsed.floorName : null,
       detectedFloorNumber:

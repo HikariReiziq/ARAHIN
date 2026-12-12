@@ -31,7 +31,7 @@ const floorPlanTemplates = <FloorPlanTemplateSpec>[
   FloorPlanTemplateSpec(
     id: 'house_floor1',
     title: 'Rumah Tinggal (Lt. 1)',
-    subtitle: 'Carport, teras, ruang tamu, kamar tidur, dapur, KM, & tangga',
+    subtitle: 'Denah arsitektur Tipe 45/60: carport mobil, teras, tamu, kamar, dapur, KM',
     icon: Icons.home_rounded,
     roomPrefix: 'Ruang',
     defaultRoomKind: 'living',
@@ -40,7 +40,7 @@ const floorPlanTemplates = <FloorPlanTemplateSpec>[
   FloorPlanTemplateSpec(
     id: 'house_upper',
     title: 'Rumah Bertingkat (Lt. 2+)',
-    subtitle: 'Tangga naik, ruang santai, 2-3 kamar tidur, kamar mandi, & balkon',
+    subtitle: 'Denah arsitektur Lt. 2: kamar utama, kamar anak, ruang keluarga, KM, balkon',
     icon: Icons.home_work_outlined,
     roomPrefix: 'Kamar',
     defaultRoomKind: 'bedroom',
@@ -49,7 +49,7 @@ const floorPlanTemplates = <FloorPlanTemplateSpec>[
   FloorPlanTemplateSpec(
     id: 'boarding_house',
     title: 'Kost / Hunian Bertingkat',
-    subtitle: 'Lorong tengah, deretan kamar kost, tangga, dapur & KM bersama',
+    subtitle: 'Koridor tengah 1,5 m, 6 kamar kost rapat dinding, dapur bersama, & tangga',
     icon: Icons.bed_outlined,
     roomPrefix: 'Kamar',
     defaultRoomKind: 'bedroom',
@@ -57,8 +57,8 @@ const floorPlanTemplates = <FloorPlanTemplateSpec>[
   ),
   FloorPlanTemplateSpec(
     id: 'corridor_straight',
-    title: 'Koridor Lurus Kuliah',
-    subtitle: 'Lorong tengah, kelas kiri-kanan, lift, tangga, & toilet ujung',
+    title: 'Gedung Kuliah (Lorong)',
+    subtitle: 'Double-loaded corridor gaya Tower 2: kelas rapat, toilet, lift, & tangga',
     icon: Icons.view_column_rounded,
     roomPrefix: 'Kelas',
     defaultRoomKind: 'classroom',
@@ -193,197 +193,120 @@ class PlanTemplateGenerator {
     final floorBaseNum = floorNumber > 0 ? floorNumber * 100 : 100;
 
     if (templateId == 'house_floor1') {
-      // Residential 1st floor: carport, front porch, living room, bedroom, kitchen, bathroom, stairs.
+      // Residential 1st floor aligned 1:1 with ArchitecturalFloorplateRenderer
+      // (matching Rumah Hikari Tipe 45/60 room zoning & corridor graph).
       corridors.addAll([
         CorridorSegment(
-          x1: footprint.widthM * 0.25,
-          y1: footprint.lengthM * 0.80,
+          x1: footprint.widthM * 0.24,
+          y1: footprint.lengthM * 0.78,
+          x2: footprint.widthM * 0.72,
+          y2: footprint.lengthM * 0.72,
+        ),
+        CorridorSegment(
+          x1: footprint.widthM * 0.72,
+          y1: footprint.lengthM * 0.72,
           x2: footprint.widthM * 0.68,
-          y2: footprint.lengthM * 0.70,
+          y2: footprint.lengthM * 0.44,
         ),
         CorridorSegment(
           x1: footprint.widthM * 0.68,
-          y1: footprint.lengthM * 0.70,
-          x2: footprint.widthM * 0.62,
-          y2: footprint.lengthM * 0.48,
-        ),
-        CorridorSegment(
-          x1: footprint.widthM * 0.62,
-          y1: footprint.lengthM * 0.48,
+          y1: footprint.lengthM * 0.44,
           x2: footprint.widthM * 0.46,
           y2: footprint.lengthM * 0.30,
         ),
         CorridorSegment(
           x1: footprint.widthM * 0.46,
           y1: footprint.lengthM * 0.30,
-          x2: footprint.widthM * 0.25,
-          y2: footprint.lengthM * 0.18,
+          x2: footprint.widthM * 0.28,
+          y2: footprint.lengthM * 0.17,
         ),
         CorridorSegment(
           x1: footprint.widthM * 0.46,
           y1: footprint.lengthM * 0.30,
-          x2: footprint.widthM * 0.75,
-          y2: footprint.lengthM * 0.16,
+          x2: footprint.widthM * 0.76,
+          y2: footprint.lengthM * 0.15,
         ),
       ]);
-      addEl(
-        tool: 'room_rect',
-        label: 'Dapur & Makan',
-        u: 0.28,
-        v: 0.18,
-        scale: 1.15,
-        wScale: 1.7,
-        hScale: 1.35,
-      );
-      addEl(tool: 'kitchen', label: 'Dapur', u: 0.22, v: 0.15, scale: 0.9);
       addEl(
         tool: 'pin',
         label: 'Dapur & Ruang Makan',
         u: 0.28,
-        v: 0.18,
+        v: 0.17,
         roomKind: 'kitchen',
       );
       addEl(
-        tool: 'room_rect',
-        label: 'Kamar Mandi',
-        u: 0.76,
-        v: 0.16,
-        scale: 1.0,
-        wScale: 1.4,
-        hScale: 1.1,
-      );
-      addEl(tool: 'toilet', label: 'KM', u: 0.76, v: 0.14, scale: 0.85);
-      addEl(
         tool: 'pin',
         label: 'Kamar Mandi',
         u: 0.76,
-        v: 0.16,
+        v: 0.15,
         roomKind: 'toilet',
       );
       addEl(
-        tool: 'room_rect',
-        label: 'Kamar Tidur 1',
-        u: 0.22,
-        v: 0.46,
-        scale: 1.05,
-        wScale: 1.4,
-        hScale: 1.35,
-      );
-      addEl(
         tool: 'pin',
         label: 'Kamar Tidur 1',
         u: 0.22,
-        v: 0.46,
+        v: 0.45,
         roomKind: 'bedroom',
       );
       addEl(
-        tool: 'room_rect',
-        label: 'Ruang Tamu',
-        u: 0.66,
-        v: 0.48,
-        scale: 1.2,
-        wScale: 1.8,
-        hScale: 1.5,
-      );
-      addEl(tool: 'sofa', label: 'Sofa', u: 0.62, v: 0.50, scale: 0.9);
-      addEl(
         tool: 'pin',
         label: 'Ruang Tamu',
         u: 0.66,
-        v: 0.48,
+        v: 0.44,
         roomKind: 'living',
       );
-      addEl(tool: 'stairs_straight', label: 'Tangga', u: 0.84, v: 0.34, scale: 0.9);
       addEl(
         tool: 'pin',
         label: 'Tangga ke Lantai 2',
-        u: 0.84,
-        v: 0.34,
+        u: 0.87,
+        v: 0.36,
         roomKind: 'stairs',
-      );
-      addEl(tool: 'door_double', label: 'Pintu Utama', u: 0.72, v: 0.62, scale: 0.9);
-      addEl(
-        tool: 'room_rect',
-        label: 'Carport',
-        u: 0.24,
-        v: 0.80,
-        scale: 1.15,
-        wScale: 1.5,
-        hScale: 1.8,
       );
       addEl(
         tool: 'pin',
         label: 'Carport / Garasi',
-        u: 0.24,
-        v: 0.80,
+        u: 0.23,
+        v: 0.78,
         roomKind: 'garage',
       );
       addEl(
         tool: 'pin',
         label: 'Teras Depan',
-        u: 0.70,
+        u: 0.72,
         v: 0.74,
         roomKind: 'balcony',
       );
     } else if (templateId == 'house_upper') {
-      // Residential upper floor (Lantai 2+): stairs, family lounge, 3 bedrooms, bathroom, balcony.
+      // Residential upper floor (Lantai 2+) aligned with ArchitecturalFloorplateRenderer.
       corridors.addAll([
         CorridorSegment(
-          x1: footprint.widthM * 0.52,
+          x1: footprint.widthM * 0.56,
           y1: footprint.lengthM * 0.20,
-          x2: footprint.widthM * 0.52,
-          y2: footprint.lengthM * 0.80,
+          x2: footprint.widthM * 0.56,
+          y2: footprint.lengthM * 0.84,
         ),
         CorridorSegment(
           x1: footprint.widthM * 0.24,
-          y1: footprint.lengthM * 0.48,
-          x2: footprint.widthM * 0.82,
-          y2: footprint.lengthM * 0.48,
+          y1: footprint.lengthM * 0.56,
+          x2: footprint.widthM * 0.86,
+          y2: footprint.lengthM * 0.56,
         ),
       ]);
       addEl(
-        tool: 'room_rect',
-        label: 'Kamar Utama',
-        u: 0.26,
-        v: 0.22,
-        scale: 1.15,
-        wScale: 1.6,
-        hScale: 1.4,
-      );
-      addEl(
         tool: 'pin',
         label: 'Kamar Tidur Utama',
-        u: 0.26,
-        v: 0.22,
+        u: 0.28,
+        v: 0.20,
         roomKind: 'bedroom',
       );
       addEl(
-        tool: 'room_rect',
-        label: 'Kamar Mandi Atas',
-        u: 0.76,
-        v: 0.18,
-        scale: 1.0,
-        wScale: 1.35,
-        hScale: 1.1,
-      );
-      addEl(tool: 'toilet', label: 'KM', u: 0.76, v: 0.18, scale: 0.85);
-      addEl(
         tool: 'pin',
         label: 'Kamar Mandi Atas',
         u: 0.76,
-        v: 0.18,
+        v: 0.15,
         roomKind: 'toilet',
       );
       addEl(
-        tool: 'room_rect',
-        label: 'Kamar Tidur 2',
-        u: 0.24,
-        v: 0.58,
-        scale: 1.1,
-        wScale: 1.5,
-        hScale: 1.35,
-      );
-      addEl(
         tool: 'pin',
         label: 'Kamar Tidur 2',
         u: 0.24,
@@ -391,48 +314,28 @@ class PlanTemplateGenerator {
         roomKind: 'bedroom',
       );
       addEl(
-        tool: 'room_rect',
-        label: 'Ruang Keluarga',
-        u: 0.62,
-        v: 0.54,
-        scale: 1.15,
-        wScale: 1.5,
-        hScale: 1.4,
-      );
-      addEl(tool: 'sofa', label: 'Sofa', u: 0.62, v: 0.56, scale: 0.9);
-      addEl(
         tool: 'pin',
         label: 'Ruang Keluarga Atas',
-        u: 0.62,
-        v: 0.54,
+        u: 0.64,
+        v: 0.55,
         roomKind: 'living',
       );
-      addEl(tool: 'stairs_straight', label: 'Tangga', u: 0.84, v: 0.40, scale: 0.9);
       addEl(
         tool: 'pin',
         label: 'Tangga',
-        u: 0.84,
-        v: 0.40,
+        u: 0.87,
+        v: 0.42,
         roomKind: 'stairs',
-      );
-      addEl(
-        tool: 'room_rect',
-        label: 'Balkon',
-        u: 0.50,
-        v: 0.86,
-        scale: 1.1,
-        wScale: 2.6,
-        hScale: 0.9,
       );
       addEl(
         tool: 'pin',
         label: 'Balkon Depan',
         u: 0.50,
-        v: 0.86,
+        v: 0.88,
         roomKind: 'balcony',
       );
     } else if (templateId == 'boarding_house') {
-      // Multi-room boarding house (kost) with central hallway, stairs, and shared pantry/bathroom.
+      // Multi-room boarding house (kost) aligned 1:1 with ArchitecturalFloorplateRenderer.
       corridors.add(
         CorridorSegment(
           x1: footprint.widthM * 0.5,
@@ -441,29 +344,18 @@ class PlanTemplateGenerator {
           y2: footprint.lengthM * 0.88,
         ),
       );
-      addEl(tool: 'stairs_straight', label: 'Tangga', u: 0.80, v: 0.14);
-      addEl(tool: 'pin', label: 'Tangga Kost', u: 0.80, v: 0.14, roomKind: 'stairs');
-      addEl(tool: 'kitchen', label: 'Dapur Bersama', u: 0.22, v: 0.14);
+      addEl(tool: 'pin', label: 'Tangga Kost', u: 0.80, v: 0.12, roomKind: 'stairs');
       addEl(
         tool: 'pin',
         label: 'Dapur Bersama',
         u: 0.22,
-        v: 0.14,
+        v: 0.12,
         roomKind: 'kitchen',
       );
       var kNum = 1;
-      for (final v in const [0.34, 0.58, 0.82]) {
+      for (final v in const [0.35, 0.60, 0.85]) {
         for (final side in const [0.22, 0.78]) {
           final label = 'Kamar ${floorBaseNum + kNum}';
-          addEl(
-            tool: 'room_rect',
-            label: label,
-            u: side,
-            v: v,
-            scale: 1.0,
-            wScale: 1.35,
-            hScale: 1.1,
-          );
           addEl(
             tool: 'pin',
             label: label,
@@ -475,154 +367,94 @@ class PlanTemplateGenerator {
         }
       }
     } else if (templateId == 'lab_auditorium') {
-      // Large main auditorium / laboratory + prep wing + service core.
+      // Large main auditorium / laboratory aligned 1:1 with ArchitecturalFloorplateRenderer.
       corridors.add(
         CorridorSegment(
-          x1: footprint.widthM * 0.5,
-          y1: footprint.lengthM * 0.12,
-          x2: footprint.widthM * 0.5,
+          x1: footprint.widthM * 0.45,
+          y1: footprint.lengthM * 0.18,
+          x2: footprint.widthM * 0.45,
           y2: footprint.lengthM * 0.88,
         ),
       );
       addEl(
-        tool: 'room_rect',
-        label: 'Ruang Utama',
-        u: 0.36,
-        v: 0.42,
-        scale: 1.5,
-        wScale: 2.2,
-        hScale: 2.4,
-      );
-      addEl(
         tool: 'pin',
         label: '${spec.roomPrefix} ${floorBaseNum + 1}',
-        u: 0.36,
-        v: 0.42,
+        u: 0.34,
+        v: 0.40,
         roomKind: 'lab',
       );
       addEl(
-        tool: 'whiteboard',
-        label: 'Layar / Papan',
-        u: 0.36,
-        v: 0.16,
-        scale: 1.2,
-      );
-      addEl(
-        tool: 'room_rect',
-        label: 'Ruang Persiapan',
-        u: 0.78,
-        v: 0.36,
-        scale: 1.2,
-        wScale: 1.4,
-        hScale: 1.6,
-      );
-      addEl(
         tool: 'pin',
         label: 'Ruang Persiapan',
-        u: 0.78,
+        u: 0.82,
         v: 0.36,
         roomKind: 'office',
       );
-      addEl(tool: 'stairs_straight', label: 'Tangga', u: 0.80, v: 0.82);
       addEl(
         tool: 'pin',
         label: 'Tangga Utama',
-        u: 0.80,
-        v: 0.82,
+        u: 0.85,
+        v: 0.86,
         roomKind: 'stairs',
       );
-      addEl(tool: 'lift_box', label: 'Lift', u: 0.58, v: 0.82);
-      addEl(tool: 'pin', label: 'Lift', u: 0.58, v: 0.82, roomKind: 'lift');
-      addEl(tool: 'toilet', label: 'Toilet', u: 0.22, v: 0.84);
-      addEl(tool: 'pin', label: 'Toilet', u: 0.22, v: 0.84, roomKind: 'toilet');
-      addEl(tool: 'exit_sign', label: 'Keluar darurat', u: 0.50, v: 0.92);
-      addEl(tool: 'door_double', label: 'Pintu Utama', u: 0.50, v: 0.74);
+      addEl(tool: 'pin', label: 'Lift', u: 0.63, v: 0.86, roomKind: 'lift');
+      addEl(tool: 'pin', label: 'Toilet', u: 0.18, v: 0.86, roomKind: 'toilet');
     } else if (templateId == 'wing_l' || templateId == 'atrium_u') {
-      // Multi-wing subdivision along outer edges that naturally conforms to L/U polygons.
+      // Multi-wing subdivision along outer edges aligned with ArchitecturalFloorplateRenderer.
       corridors.addAll([
         CorridorSegment(
-          x1: footprint.widthM * 0.24,
+          x1: footprint.widthM * 0.34,
           y1: footprint.lengthM * 0.14,
-          x2: footprint.widthM * 0.24,
-          y2: footprint.lengthM * 0.82,
+          x2: footprint.widthM * 0.34,
+          y2: footprint.lengthM * 0.68,
         ),
         CorridorSegment(
-          x1: footprint.widthM * 0.24,
-          y1: footprint.lengthM * 0.82,
+          x1: footprint.widthM * 0.34,
+          y1: footprint.lengthM * 0.68,
           x2: footprint.widthM * 0.86,
-          y2: footprint.lengthM * 0.82,
+          y2: footprint.lengthM * 0.68,
         ),
         if (templateId == 'atrium_u')
           CorridorSegment(
-            x1: footprint.widthM * 0.78,
+            x1: footprint.widthM * 0.66,
             y1: footprint.lengthM * 0.14,
-            x2: footprint.widthM * 0.78,
-            y2: footprint.lengthM * 0.82,
+            x2: footprint.widthM * 0.66,
+            y2: footprint.lengthM * 0.68,
           ),
       ]);
 
       var roomIdx = 1;
-      // Left vertical wing
-      for (final v in const [0.18, 0.42, 0.66]) {
-        if (!footprint.isNonRectangular || footprint.containsUv(0.18, v)) {
-          addEl(
-            tool: 'room_rect',
-            label: '${spec.roomPrefix} ${floorBaseNum + roomIdx}',
-            u: 0.18,
-            v: v,
-            scale: 1.05,
-            wScale: 1.25,
-            hScale: 1.1,
-          );
+      for (final v in const [0.14, 0.38, 0.62]) {
+        if (!footprint.isNonRectangular || footprint.containsUv(0.15, v)) {
           addEl(
             tool: 'pin',
             label: '${spec.roomPrefix} ${floorBaseNum + roomIdx}',
-            u: 0.18,
+            u: 0.15,
             v: v,
             roomKind: spec.defaultRoomKind,
           );
           roomIdx++;
         }
       }
-      // Bottom horizontal wing
-      for (final u in const [0.46, 0.76]) {
-        if (!footprint.isNonRectangular || footprint.containsUv(u, 0.82)) {
-          addEl(
-            tool: 'room_rect',
-            label: '${spec.roomPrefix} ${floorBaseNum + roomIdx}',
-            u: u,
-            v: 0.82,
-            scale: 1.05,
-            wScale: 1.3,
-            hScale: 1.1,
-          );
+      for (final u in const [0.54, 0.82]) {
+        if (!footprint.isNonRectangular || footprint.containsUv(u, 0.86)) {
           addEl(
             tool: 'pin',
             label: '${spec.roomPrefix} ${floorBaseNum + roomIdx}',
             u: u,
-            v: 0.82,
+            v: 0.86,
             roomKind: spec.defaultRoomKind,
           );
           roomIdx++;
         }
       }
-      // Right vertical wing for U-shape
       if (templateId == 'atrium_u') {
-        for (final v in const [0.18, 0.44]) {
-          if (!footprint.isNonRectangular || footprint.containsUv(0.82, v)) {
-            addEl(
-              tool: 'room_rect',
-              label: '${spec.roomPrefix} ${floorBaseNum + roomIdx}',
-              u: 0.82,
-              v: v,
-              scale: 1.05,
-              wScale: 1.25,
-              hScale: 1.1,
-            );
+        for (final v in const [0.17, 0.47]) {
+          if (!footprint.isNonRectangular || footprint.containsUv(0.85, v)) {
             addEl(
               tool: 'pin',
               label: '${spec.roomPrefix} ${floorBaseNum + roomIdx}',
-              u: 0.82,
+              u: 0.85,
               v: v,
               roomKind: spec.defaultRoomKind,
             );
@@ -630,61 +462,34 @@ class PlanTemplateGenerator {
           }
         }
       }
-      // Corner vertical core (stairs + lift + toilet)
-      addEl(
-        tool: 'stairs_straight',
-        label: 'Tangga',
-        u: 0.22,
-        v: 0.88,
-        enforceInside: false,
-      );
       addEl(
         tool: 'pin',
         label: 'Tangga Sudut',
-        u: 0.22,
-        v: 0.88,
+        u: 0.12,
+        v: 0.86,
         roomKind: 'stairs',
         enforceInside: false,
       );
       addEl(
-        tool: 'toilet',
-        label: 'Toilet',
-        u: 0.34,
-        v: 0.66,
-        enforceInside: false,
-      );
-      addEl(
         tool: 'pin',
         label: 'Toilet',
-        u: 0.34,
-        v: 0.66,
+        u: 0.35,
+        v: 0.65,
         roomKind: 'toilet',
-        enforceInside: false,
-      );
-      addEl(
-        tool: 'lift_box',
-        label: 'Lift',
-        u: 0.34,
-        v: 0.88,
         enforceInside: false,
       );
       addEl(
         tool: 'pin',
         label: 'Lift Utama',
-        u: 0.34,
-        v: 0.88,
+        u: 0.31,
+        v: 0.89,
         roomKind: 'lift',
         enforceInside: false,
       );
     } else {
-      // Corridor straight (academic classrooms or lecturer office grid)
-      // automatically oriented along the longer real-world axis of the building!
+      // Double-loaded corridor (Tower 2 style) aligned 1:1 with ArchitecturalFloorplateRenderer.
       final isOffice = templateId == 'office_grid';
-      final bays = isOffice
-          ? ((math.max(footprint.widthM, footprint.lengthM) / 6.5).round())
-                .clamp(4, 6)
-          : ((math.max(footprint.widthM, footprint.lengthM) / 10.0).round())
-                .clamp(3, 5);
+      final bays = isOffice ? 5 : 3;
 
       if (verticalMajor) {
         corridors.add(
@@ -695,18 +500,6 @@ class PlanTemplateGenerator {
             y2: footprint.lengthM * 0.92,
           ),
         );
-        // Corridor visual spine
-        addEl(
-          tool: 'road',
-          label: 'Koridor Utama',
-          u: 0.5,
-          v: 0.5,
-          scale: 1.2,
-          wScale: 4.5,
-          hScale: 0.9,
-          angle: 90,
-          enforceInside: false,
-        );
       } else {
         corridors.add(
           CorridorSegment(
@@ -716,31 +509,13 @@ class PlanTemplateGenerator {
             y2: footprint.lengthM * 0.5,
           ),
         );
-        addEl(
-          tool: 'road',
-          label: 'Koridor Utama',
-          u: 0.5,
-          v: 0.5,
-          scale: 1.2,
-          wScale: 4.5,
-          hScale: 0.9,
-          angle: 0,
-          enforceInside: false,
-        );
       }
 
-      // Service cores at both ends
       final coreTopLeft = verticalMajor ? (0.20, 0.10) : (0.10, 0.20);
-      final coreTopRight = verticalMajor ? (0.80, 0.10) : (0.10, 0.80);
-      final coreBotLeft = verticalMajor ? (0.20, 0.90) : (0.90, 0.20);
+      final coreTopRight = verticalMajor ? (0.80, 0.06) : (0.10, 0.80);
+      final coreBotLeft = verticalMajor ? (0.20, 0.86) : (0.90, 0.20);
       final coreBotRight = verticalMajor ? (0.80, 0.90) : (0.90, 0.80);
 
-      addEl(
-        tool: 'toilet',
-        label: 'Toilet',
-        u: coreTopLeft.$1,
-        v: coreTopLeft.$2,
-      );
       addEl(
         tool: 'pin',
         label: 'Toilet',
@@ -749,23 +524,11 @@ class PlanTemplateGenerator {
         roomKind: 'toilet',
       );
       addEl(
-        tool: 'stairs_straight',
-        label: 'Tangga 1',
-        u: coreTopRight.$1,
-        v: coreTopRight.$2,
-      );
-      addEl(
         tool: 'pin',
         label: 'Tangga 1',
         u: coreTopRight.$1,
         v: coreTopRight.$2,
         roomKind: 'stairs',
-      );
-      addEl(
-        tool: 'lift_box',
-        label: 'Lift',
-        u: coreBotLeft.$1,
-        v: coreBotLeft.$2,
       );
       addEl(
         tool: 'pin',
@@ -776,12 +539,6 @@ class PlanTemplateGenerator {
       );
       if (isOffice) {
         addEl(
-          tool: 'kitchen',
-          label: 'Pantry',
-          u: coreBotRight.$1,
-          v: coreBotRight.$2,
-        );
-        addEl(
           tool: 'pin',
           label: 'Pantry',
           u: coreBotRight.$1,
@@ -789,12 +546,6 @@ class PlanTemplateGenerator {
           roomKind: 'canteen',
         );
       } else {
-        addEl(
-          tool: 'stairs_straight',
-          label: 'Tangga 2',
-          u: coreBotRight.$1,
-          v: coreBotRight.$2,
-        );
         addEl(
           tool: 'pin',
           label: 'Tangga 2',
@@ -804,38 +555,19 @@ class PlanTemplateGenerator {
         );
       }
 
-      // Rooms along left and right sides of the corridor spine
       var roomNum = 1;
       for (var i = 0; i < bays; i++) {
-        final t = 0.22 + (0.56 * i / math.max(1, bays - 1));
-        for (final side in const [0.22, 0.78]) {
-          final u = verticalMajor ? side : t;
-          final v = verticalMajor ? t : side;
-          if (footprint.isNonRectangular && !footprint.containsUv(u, v)) {
-            continue;
-          }
+        final t = 0.17 + ((i + 0.5) / bays) * 0.66;
+        final leftPt = verticalMajor ? (0.20, t) : (t, 0.20);
+        final rightPt = verticalMajor ? (0.80, t) : (t, 0.80);
+
+        for (final pt in [leftPt, rightPt]) {
           final label = '${spec.roomPrefix} ${floorBaseNum + roomNum}';
-          addEl(
-            tool: 'room_rect',
-            label: label,
-            u: u,
-            v: v,
-            scale: isOffice ? 0.88 : 1.05,
-            wScale: verticalMajor ? 1.35 : 1.15,
-            hScale: verticalMajor ? 1.05 : 1.35,
-          );
-          addEl(
-            tool: 'door',
-            label: 'Pintu',
-            u: verticalMajor ? (side < 0.5 ? 0.39 : 0.61) : u,
-            v: verticalMajor ? v : (side < 0.5 ? 0.39 : 0.61),
-            scale: 0.75,
-          );
           addEl(
             tool: 'pin',
             label: label,
-            u: u,
-            v: v,
+            u: pt.$1,
+            v: pt.$2,
             roomKind: spec.defaultRoomKind,
           );
           roomNum++;

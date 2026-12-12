@@ -14,6 +14,18 @@ import 'location.dart';
 import 'plan_geometry.dart';
 import 'plan_symbols.dart';
 
+class MergedFloorOverlay {
+  const MergedFloorOverlay({
+    required this.buildingId,
+    required this.building,
+    required this.floor,
+  });
+
+  final String buildingId;
+  final CampusBuilding building;
+  final CampusFloor floor;
+}
+
 class CampusMap extends StatefulWidget {
   const CampusMap({
     super.key,
@@ -26,8 +38,10 @@ class CampusMap extends StatefulWidget {
     this.catalog,
     this.presetPins = const [],
     this.localBuildingIds = const {},
+    this.extraOverlays = const [],
     this.manage,
     this.onClaimManualBuilding,
+    this.onFocusBuilding,
     this.activeId = towerId,
     this.confirmed,
     this.browse,
@@ -35,6 +49,7 @@ class CampusMap extends StatefulWidget {
     this.onEditMergedFloor,
     this.onOpenDirection,
     this.onOpenSearch,
+    this.onOpenVoiceSearch,
     this.onOpenSensors,
   });
 
@@ -44,8 +59,10 @@ class CampusMap extends StatefulWidget {
   final CampusCatalog? catalog;
   final List<BuildingPin> presetPins;
   final Set<String> localBuildingIds;
+  final List<MergedFloorOverlay> extraOverlays;
   final ValueChanged<String>? manage;
   final ValueChanged<LatLng>? onClaimManualBuilding;
+  final ValueChanged<String>? onFocusBuilding;
   final CampusBuilding building;
   final CampusFloor floor;
   final CampusLocation location;
@@ -56,6 +73,7 @@ class CampusMap extends StatefulWidget {
   final VoidCallback? onEditMergedFloor;
   final VoidCallback? onOpenDirection;
   final VoidCallback? onOpenSearch;
+  final VoidCallback? onOpenVoiceSearch;
   final VoidCallback? onOpenSensors;
 
   @override
@@ -325,13 +343,28 @@ class _CampusMapState extends State<CampusMap> {
               distanceM: distanceToActive,
               radiusM: alignment.radiusM,
             );
+        final visibleExtraOverlays = <MergedFloorOverlay>[
+          for (final extra in widget.extraOverlays)
+            if (extra.buildingId != widget.activeId &&
+                extra.floor.alignment != null)
+              if (() {
+                final d = _distanceToOverlay(extra.floor.alignment!);
+                return d != null && d <= extra.floor.alignment!.radiusM;
+              }())
+                extra,
+        ];
+        final mergedBuildingIds = <String>{
+          if (showMergedIndoor) widget.activeId,
+          for (final o in visibleExtraOverlays) o.buildingId,
+        };
+        final isSmallHouse = floor.width <= 12.0 || floor.length <= 16.0;
 
         final pos = loc.last;
         final bearing = widget.sensors.trueBearing(loc);
         final isFarFromActive =
             pos != null &&
             loc.fresh &&
-            !showMergedIndoor &&
+            mergedBuildingIds.isEmpty &&
             distanceToActive != null &&
             distanceToActive > 250.0;
         final manualTargetCenter =
@@ -381,9 +414,9 @@ class _CampusMapState extends State<CampusMap> {
                       }
                     },
                   ),
-                  if (alignment != null && showMergedIndoor)
-                    CircleLayer(
-                      circles: [
+                  CircleLayer(
+                    circles: [
+                      if (alignment != null && showMergedIndoor)
                         CircleMarker(
                           point: alignment.at(0.5, 0.5),
                           radius: alignment.radiusM,
@@ -392,23 +425,45 @@ class _CampusMapState extends State<CampusMap> {
                           borderColor: const Color(0x55185640),
                           borderStrokeWidth: 1.5,
                         ),
-                      ],
-                    ),
-                  if (alignment != null && showMergedIndoor)
+                    ],
+                  ),
+                  if (visibleExtraOverlays.isNotEmpty ||
+                      (alignment != null && showMergedIndoor))
                     OverlayImageLayer(
                       overlayImages: [
-                        RotatedOverlayImage(
-                          topLeftCorner: alignment.topLeft,
-                          bottomLeftCorner: alignment.bottomLeft,
-                          bottomRightCorner: alignment.at(1, 1),
-                          imageProvider: planImage(floor.image),
-                          opacity: 0.94,
-                        ),
+                        for (final extra in visibleExtraOverlays)
+                          RotatedOverlayImage(
+                            topLeftCorner: extra.floor.alignment!.topLeft,
+                            bottomLeftCorner: extra.floor.alignment!.bottomLeft,
+                            bottomRightCorner: extra.floor.alignment!.at(1, 1),
+                            imageProvider: planImage(extra.floor.image),
+                            opacity: 0.90,
+                          ),
+                        if (alignment != null && showMergedIndoor)
+                          RotatedOverlayImage(
+                            topLeftCorner: alignment.topLeft,
+                            bottomLeftCorner: alignment.bottomLeft,
+                            bottomRightCorner: alignment.at(1, 1),
+                            imageProvider: planImage(floor.image),
+                            opacity: 0.94,
+                          ),
                       ],
                     ),
-                  if (alignment != null && showMergedIndoor)
-                    PolygonLayer(
-                      polygons: [
+                  PolygonLayer(
+                    polygons: [
+                      for (final extra in visibleExtraOverlays)
+                        Polygon(
+                          points: [
+                            extra.floor.alignment!.topLeft,
+                            extra.floor.alignment!.topRight,
+                            extra.floor.alignment!.at(1, 1),
+                            extra.floor.alignment!.bottomLeft,
+                          ],
+                          color: Colors.transparent,
+                          borderColor: pal.forest.withValues(alpha: 0.65),
+                          borderStrokeWidth: 1.5,
+                        ),
+                      if (alignment != null && showMergedIndoor)
                         Polygon(
                           points: [
                             alignment.topLeft,
@@ -418,14 +473,14 @@ class _CampusMapState extends State<CampusMap> {
                           ],
                           color: Colors.transparent,
                           borderColor: pal.forest,
-                          borderStrokeWidth: 2,
+                          borderStrokeWidth: 2.2,
                         ),
-                      ],
-                    ),
+                    ],
+                  ),
                   MarkerLayer(
                     markers: [
                       for (final pin in allPins)
-                        if (!showMergedIndoor || pin.id != widget.activeId)
+                        if (!mergedBuildingIds.contains(pin.id))
                           Marker(
                             point: pin.center,
                             width: currentZoom >= 17.2 ? 128 : 54,
@@ -445,28 +500,87 @@ class _CampusMapState extends State<CampusMap> {
                               ),
                             ),
                           ),
+                      // Compact focus-switch badge on adjacent overlaid buildings
+                      for (final extra in visibleExtraOverlays)
+                        Marker(
+                          point: extra.floor.alignment!.at(0.5, -0.08),
+                          width: 136,
+                          height: 28,
+                          child: Center(
+                            child: Material(
+                              color: pal.cardSurface.withValues(alpha: 0.96),
+                              elevation: 2,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(999),
+                                side: BorderSide(color: pal.forest, width: 1.3),
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () =>
+                                    widget.onFocusBuilding?.call(
+                                      extra.buildingId,
+                                    ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.layers_rounded,
+                                        size: 12,
+                                        color: pal.forest,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Flexible(
+                                        child: Text(
+                                          '${extra.building.name} · L${extra.floor.number}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
+                                            color: pal.ink,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (alignment != null &&
                           showMergedIndoor &&
-                          ((floor.width > 12.0 || floor.length > 16.0) ||
-                              currentZoom >= 20.0))
+                          (!isSmallHouse || currentZoom >= 20.0))
                         for (final p in floor.places)
                           Marker(
                             point: alignment.at(
                               p.x / floor.width,
                               p.y / floor.length,
                             ),
-                            width: currentZoom >= 20.0
+                            width: isSmallHouse
+                                ? (currentZoom >= 21.5 ? 66 : 26)
+                                : currentZoom >= 20.0
                                 ? 84
                                 : (_isNumberedRoom(p)
                                       ? (floor.places.length > 14 ? 32 : 44)
                                       : (floor.places.length > 14 ? 22 : 28)),
-                            height: currentZoom >= 20.0
+                            height: isSmallHouse
+                                ? (currentZoom >= 21.5 ? 24 : 26)
+                                : currentZoom >= 20.0
                                 ? 28
                                 : (floor.places.length > 14 ? 18 : 24),
                             child: _MergedRoomPin(
                               place: p,
-                              compact: currentZoom < 20.0,
-                              dense: floor.places.length > 14,
+                              compact: isSmallHouse
+                                  ? currentZoom < 21.5
+                                  : currentZoom < 20.0,
+                              forceIconOnly: isSmallHouse && currentZoom < 21.5,
+                              dense: isSmallHouse || floor.places.length > 14,
                               confirmed:
                                   widget.confirmed?.floor == floor.number &&
                                   widget.confirmed?.id == p.id,
@@ -541,47 +655,67 @@ class _CampusMapState extends State<CampusMap> {
                                 side: BorderSide(color: pal.border),
                               ),
                               clipBehavior: Clip.antiAlias,
-                              child: InkWell(
-                                onTap: widget.onOpenSearch,
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 12,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        Icons.search_rounded,
-                                        color: pal.forest,
-                                        size: 21,
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Text(
-                                          isManager
-                                              ? 'Cari atau ketuk pin bangunan'
-                                              : 'Cari bangunan atau ruang',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: pal.mutedInk,
-                                            fontSize: 14.5,
-                                            fontWeight: FontWeight.w500,
-                                          ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: InkWell(
+                                      onTap: widget.onOpenSearch,
+                                      child: Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          14,
+                                          12,
+                                          6,
+                                          12,
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              Icons.search_rounded,
+                                              color: pal.forest,
+                                              size: 21,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                isManager
+                                                    ? 'Cari bangunan atau ruang'
+                                                    : 'Cari bangunan atau ruang',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: pal.mutedInk,
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                              ),
+                                            ),
+                                            ArahinStatusPill(
+                                              label: isManager
+                                                  ? 'Pengelola'
+                                                  : 'ARAHIN',
+                                              background: isManager
+                                                  ? pal.terracottaSoft
+                                                  : pal.forestSoft,
+                                              foreground: isManager
+                                                  ? pal.terracotta
+                                                  : pal.forest,
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                      ArahinStatusPill(
-                                        label: isManager ? 'Pengelola' : 'ARAHIN',
-                                        background: isManager
-                                            ? pal.terracottaSoft
-                                            : pal.forestSoft,
-                                        foreground: isManager
-                                            ? pal.terracotta
-                                            : pal.forest,
-                                      ),
-                                    ],
+                                    ),
                                   ),
-                                ),
+                                  if (widget.onOpenVoiceSearch != null)
+                                    IconButton(
+                                      tooltip: 'Cari ruang dengan suara AI',
+                                      icon: Icon(
+                                        Icons.mic_rounded,
+                                        color: pal.terracotta,
+                                        size: 22,
+                                      ),
+                                      onPressed: widget.onOpenVoiceSearch,
+                                    ),
+                                ],
                               ),
                             ),
                           ),
@@ -650,22 +784,26 @@ class _CampusMapState extends State<CampusMap> {
                               ),
                             ),
                           if (alignment != null &&
-                              (showMergedIndoor ||
+                              (mergedBuildingIds.isNotEmpty ||
                                   distanceToActive == null ||
                                   distanceToActive <= 500.0))
                             ArahinStatusPill(
-                              label: showMergedIndoor
+                              label: mergedBuildingIds.length > 1
+                                  ? '${mergedBuildingIds.length} denah menyatu · fokus ${widget.building.name} Lt. ${floor.number}'
+                                  : showMergedIndoor
                                   ? 'Denah menyatu · Lt. ${floor.number} · radius ${alignment.radiusM.round()} m'
+                                  : visibleExtraOverlays.isNotEmpty
+                                  ? 'Denah menyatu · ${visibleExtraOverlays.first.building.name} Lt. ${visibleExtraOverlays.first.floor.number}'
                                   : distanceToActive != null
                                   ? '${distanceToActive.round()} m · ketuk pin untuk denah'
                                   : 'Ketuk pin bangunan untuk denah',
-                              background: showMergedIndoor
+                              background: mergedBuildingIds.isNotEmpty
                                   ? pal.forest
                                   : pal.cardSurface.withValues(alpha: 0.94),
-                              foreground: showMergedIndoor
+                              foreground: mergedBuildingIds.isNotEmpty
                                   ? Colors.white
                                   : pal.ink,
-                              icon: showMergedIndoor
+                              icon: mergedBuildingIds.isNotEmpty
                                   ? Icons.layers_rounded
                                   : Icons.radar_rounded,
                             ),
@@ -1183,12 +1321,14 @@ class _MergedRoomPin extends StatelessWidget {
     required this.confirmed,
     required this.onTap,
     this.compact = false,
+    this.forceIconOnly = false,
     this.dense = false,
   });
 
   final Place place;
   final bool confirmed;
   final bool compact;
+  final bool forceIconOnly;
   final bool dense;
   final VoidCallback onTap;
 
@@ -1199,8 +1339,8 @@ class _MergedRoomPin extends StatelessWidget {
     final shortLabel = compactPlaceLabel(place);
     final numbered = _isNumberedRoom(place);
 
-    if (compact && !numbered) {
-      final box = dense ? 20.0 : 24.0;
+    if (forceIconOnly || (compact && !numbered)) {
+      final box = dense ? 22.0 : 24.0;
       return Center(
         child: Tooltip(
           message: place.name,
